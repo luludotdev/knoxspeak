@@ -245,24 +245,100 @@ class PanSmoother {
     std::optional<float> current_;
 };
 
+// far ear gets delayed slightly
+// ~0.63ms, derived from avg head width / speed of sound
+class InterauralDelay {
+  public:
+    static constexpr float kMaxSeconds = 0.00063f;
+    static constexpr float kMaxSamples = kMaxSeconds * kSampleRate; // ~30
+
+    // delay per ear in samples for a pan position
+    [[nodiscard]] static std::pair<float, float> delays(float pan) {
+        const float p = std::clamp(pan, -1.0f, 1.0f);
+        return {std::max(p, 0.0f) * kMaxSamples, std::max(-p, 0.0f) * kMaxSamples};
+    }
+
+    void push(float mono) { buf_[write_++ & kMask] = mono; }
+
+    // sample `delay` frames before the newest one (fractional, linear interpolation)
+    [[nodiscard]] float tap(float delay) const {
+        const auto whole = static_cast<std::uint32_t>(delay);
+        const float frac = delay - static_cast<float>(whole);
+        const std::uint32_t idx = write_ - 1u - whole;
+        const float a = buf_[idx & kMask];
+        const float b = buf_[(idx - 1u) & kMask];
+        return a + (b - a) * frac;
+    }
+
+  private:
+    static constexpr std::uint32_t kSize = 64; // power of two > kMaxSamples + 1
+    static constexpr std::uint32_t kMask = kSize - 1;
+    static_assert(kMaxSamples + 1.0f < static_cast<float>(kSize));
+
+    std::array<float, kSize> buf_{};
+    std::uint32_t write_ = 0;
+};
+
+// simple head model
+// interaural delay + head shadowing + pan
+struct HeadModel {
+    // broadband far/near level at full side pan (~ -12 dB)
+    static constexpr float kFarEarFloor = 0.25f;
+    // far ear level above the shadow cutoff, relative to below it, at full side pan (~ -12 dB)
+    static constexpr float kShadowHighGain = 0.25f;
+    static constexpr float kShadowCutoffHz = 1500.0f;
+
+    // pan scale so constant-power panGains(pan * width) bottoms out at kFarEarFloor instead of 0.
+    static inline const float kPanWidth = std::atan(1.0f / kFarEarFloor) / (std::numbers::pi_v<float> / 4.0f) - 1.0f;
+
+    // far ear high-shelf gain for a pan; {left, right}
+    [[nodiscard]] static std::pair<float, float> shadowGains(float pan) {
+        const float p = std::clamp(pan, -1.0f, 1.0f);
+        return {1.0f - (1.0f - kShadowHighGain) * std::max(p, 0.0f),
+                1.0f - (1.0f - kShadowHighGain) * std::max(-p, 0.0f)};
+    }
+
+    InterauralDelay itd;
+    float lowL = 0.0f; // shadow filter low band state per ear
+    float lowR = 0.0f;
+};
+
 [[nodiscard]] inline unsigned int panToStereo(std::int16_t* samples, int frames, int channels, unsigned int filledMask,
-                                              int left, int right, float panStart, float panEnd) {
+                                              int left, int right, float panStart, float panEnd, HeadModel& head) {
     const unsigned int channelMask = channels >= 32 ? ~0u : (1u << channels) - 1u;
     const unsigned int filled = filledMask & channelMask;
     const int filledCount = std::popcount(filled);
     if (frames <= 0 || filledCount == 0) {
         return filledMask;
     }
+    const float n = static_cast<float>(frames);
     const float norm = std::numbers::sqrt2_v<float> / static_cast<float>(filledCount);
-    const auto [l0, r0] = panGains(panStart);
-    const auto [l1, r1] = panGains(panEnd);
-    const float stepL = (l1 - l0) * norm / static_cast<float>(frames);
-    const float stepR = (r1 - r0) * norm / static_cast<float>(frames);
+    const auto [l0, r0] = panGains(panStart * HeadModel::kPanWidth);
+    const auto [l1, r1] = panGains(panEnd * HeadModel::kPanWidth);
+    const float stepL = (l1 - l0) * norm / n;
+    const float stepR = (r1 - r0) * norm / n;
+    const auto [dl0, dr0] = InterauralDelay::delays(panStart);
+    const auto [dl1, dr1] = InterauralDelay::delays(panEnd);
+    const float stepDl = (dl1 - dl0) / n;
+    const float stepDr = (dr1 - dr0) / n;
+    const auto [sl0, sr0] = HeadModel::shadowGains(panStart);
+    const auto [sl1, sr1] = HeadModel::shadowGains(panEnd);
+    const float stepSl = (sl1 - sl0) / n;
+    const float stepSr = (sr1 - sr0) / n;
+    const float shadowA = onePoleAlpha(HeadModel::kShadowCutoffHz);
     float gl = l0 * norm;
     float gr = r0 * norm;
+    float dl = dl0;
+    float dr = dr0;
+    float sl = sl0;
+    float sr = sr0;
     for (int i = 0; i < frames; ++i) {
-        gl += stepL; // reaches the end gains on the last frame
+        gl += stepL; // reaches the end values on the last frame
         gr += stepR;
+        dl += stepDl;
+        dr += stepDr;
+        sl += stepSl;
+        sr += stepSr;
         std::int16_t* frame = samples + static_cast<std::ptrdiff_t>(i) * channels;
         float mono = 0.0f;
         for (int c = 0; c < channels; ++c) {
@@ -271,8 +347,19 @@ class PanSmoother {
             }
             frame[c] = 0;
         }
-        frame[left] = toPcm16(mono * gl);
-        frame[right] = toPcm16(mono * gr);
+        head.itd.push(mono);
+        const float xl = head.itd.tap(dl);
+        const float xr = head.itd.tap(dr);
+        head.lowL += shadowA * (xl - head.lowL);
+        head.lowR += shadowA * (xr - head.lowR);
+        frame[left] = toPcm16((head.lowL + sl * (xl - head.lowL)) * gl);
+        frame[right] = toPcm16((head.lowR + sr * (xr - head.lowR)) * gr);
+    }
+    if (std::abs(head.lowL) < 1e-15f) {
+        head.lowL = 0.0f;
+    }
+    if (std::abs(head.lowR) < 1e-15f) {
+        head.lowR = 0.0f;
     }
     return (1u << left) | (1u << right);
 }

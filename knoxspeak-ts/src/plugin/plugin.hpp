@@ -123,6 +123,7 @@ class Plugin {
         dsp::VoiceProcessor pickup;
         dsp::RadioProcessor radio;
         dsp::PanSmoother pan;
+        dsp::HeadModel head;
     };
     static constexpr std::size_t kDspSlots = 128;
     dsp::StatePool<ClientDsp, kDspSlots> dsp_;
