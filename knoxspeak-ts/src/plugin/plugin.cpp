@@ -477,10 +477,11 @@ void Plugin::onPostProcessVoiceData(uint64 schid, anyID clientId, short* samples
         return; // mono output device: nothing to pan
     }
 
-    // downmix whatever TS filled to mono, then re-pan with constant power
-    const auto [panStart, panEnd] = dsp_.get(key).pan.next(it->second.pan);
+    // downmix whatever TS filled to mono, then re-pan with head model
+    auto& d = dsp_.get(key);
+    const auto [panStart, panEnd] = d.pan.next(it->second.pan);
     *channelFillMask = dsp::panToStereo(reinterpret_cast<std::int16_t*>(samples), sampleCount, channels,
-                                        *channelFillMask, left, right, panStart, panEnd);
+                                        *channelFillMask, left, right, panStart, panEnd, d.head);
 }
 
 // ---------------------------------------------------------------------------
