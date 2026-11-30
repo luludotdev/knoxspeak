@@ -15,6 +15,7 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 8)
     set(KNOXSPEAK_TS_PLATFORM "linux_amd64")
 elseif(APPLE)
     set(KNOXSPEAK_TS_PLATFORM "mac")
+    set(_knox_plugin_supported ON)
 else()
     set(KNOXSPEAK_TS_PLATFORM "")
 endif()
@@ -93,7 +94,9 @@ set_target_properties(knoxspeak_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 set(KNOXSPEAK_PLATFORM_SOURCES "")
 if(WIN32)
-    list(APPEND KNOXSPEAK_PLATFORM_SOURCES src/plugin/ui_dispatcher_win32.cpp)
+    list(APPEND KNOXSPEAK_PLATFORM_SOURCES src/plugin/ui_dispatcher.cpp src/plugin/ui_dispatcher_win32.cpp)
+elseif(APPLE)
+    list(APPEND KNOXSPEAK_PLATFORM_SOURCES src/plugin/ui_dispatcher.cpp src/plugin/ui_dispatcher_mac.cpp)
 endif()
 
 if(KNOXSPEAK_BUILD_PLUGIN)
@@ -120,7 +123,14 @@ if(KNOXSPEAK_BUILD_PLUGIN)
         # export only ts3plugin_* entry points
         CXX_VISIBILITY_PRESET hidden
         VISIBILITY_INLINES_HIDDEN ON)
-    target_compile_options(knoxspeak_ts PRIVATE $<$<AND:$<CXX_COMPILER_ID:MSVC>,$<CONFIG:Release>>:/Z7>)
+    target_compile_options(knoxspeak_ts PRIVATE
+        $<$<AND:$<CXX_COMPILER_ID:MSVC>,$<CONFIG:Release>>:/Z7>
+        $<$<AND:$<PLATFORM_ID:Darwin>,$<CONFIG:Release>>:-g>)
+    if(APPLE)
+        add_custom_command(TARGET knoxspeak_ts POST_BUILD
+            COMMAND xcrun dsymutil "$<TARGET_FILE:knoxspeak_ts>" -o "$<TARGET_FILE:knoxspeak_ts>.dSYM"
+            VERBATIM)
+    endif()
     target_link_options(knoxspeak_ts PRIVATE
         $<$<AND:$<CXX_COMPILER_ID:MSVC>,$<CONFIG:Release>>:/DEBUG /OPT:REF /OPT:ICF>)
 
