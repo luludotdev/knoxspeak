@@ -110,11 +110,13 @@ if(KNOXSPEAK_BUILD_PLUGIN)
         src/plugin/ui_dispatcher.hpp
         ${KNOXSPEAK_PLATFORM_SOURCES}
         src/plugin/client_registry.hpp
-        src/plugin/voice_snapshot.hpp)
+        src/plugin/voice_snapshot.hpp
+        src/plugin/version.hpp
+        "${CMAKE_CURRENT_BINARY_DIR}/generated/version.cpp")
+    configure_file(src/plugin/version.cpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/version.cpp" @ONLY)
     target_link_libraries(knoxspeak_ts PRIVATE knoxspeak_core ts3sdk knoxspeak_warnings
         $<$<PLATFORM_ID:Windows>:ws2_32>)
     target_compile_definitions(knoxspeak_ts PRIVATE
-        KNOXSPEAK_VERSION="${KNOXSPEAK_VERSION_FULL}"
         KNOXSPEAK_AUTHOR="${KNOXSPEAK_AUTHOR}"
         KNOXSPEAK_DESCRIPTION="${PROJECT_DESCRIPTION}")
     set_target_properties(knoxspeak_ts PROPERTIES

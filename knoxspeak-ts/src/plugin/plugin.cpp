@@ -1,4 +1,5 @@
 #include "plugin/plugin.hpp"
+#include "plugin/version.hpp"
 
 #include "core/info_text.hpp"
 
@@ -188,7 +189,7 @@ void Plugin::handleHello(const proto::Hello& hello) {
         return;
     }
     log(std::format("HELLO from mod {} as '{}'", hello.modVersion, *username));
-    ipc_->send(proto::encodeHello(KNOXSPEAK_VERSION));
+    ipc_->send(proto::encodeHello(kPluginVersion));
     ipc_->send(proto::encodeTsStatus(!connectedServers().empty()));
     sendMicState();
     sendAllPeerCarry();
@@ -365,7 +366,7 @@ void Plugin::onTalkStatusChange(uint64 schid, int status, anyID clientId) {
 
 std::optional<std::string> Plugin::infoData(uint64 schid, uint64 id, int itemType) {
     bool live = false;
-    info::SelfState self{.version = KNOXSPEAK_VERSION};
+    info::SelfState self{.version = kPluginVersion};
     {
         std::scoped_lock lock(stateMutex_);
         live = voiceLiveLocked();

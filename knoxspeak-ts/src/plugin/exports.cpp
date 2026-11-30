@@ -1,4 +1,5 @@
 #include "plugin/plugin.hpp"
+#include "plugin/version.hpp"
 
 #include <cstring>
 #include <memory>
@@ -23,7 +24,7 @@ KNOXSPEAK_EXPORT const char* ts3plugin_name() {
     return "knoxspeak";
 }
 KNOXSPEAK_EXPORT const char* ts3plugin_version() {
-    return KNOXSPEAK_VERSION;
+    return knoxspeak::kPluginVersion;
 }
 KNOXSPEAK_EXPORT int ts3plugin_apiVersion() {
     return kPluginApiVersion;
