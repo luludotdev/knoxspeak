@@ -7,11 +7,23 @@ project(knoxspeak-ts
 
 set(KNOXSPEAK_AUTHOR "lulu.dev")
 
-if(NOT WIN32)
-    message(FATAL_ERROR "knoxspeak-ts currently targets Windows only (the IPC server uses Winsock).")
+set(_knox_plugin_supported OFF)
+if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+    set(KNOXSPEAK_TS_PLATFORM "win64")
+    set(_knox_plugin_supported ON)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+    set(KNOXSPEAK_TS_PLATFORM "linux_amd64")
+elseif(APPLE)
+    set(KNOXSPEAK_TS_PLATFORM "mac")
+else()
+    set(KNOXSPEAK_TS_PLATFORM "")
 endif()
 
+option(KNOXSPEAK_BUILD_PLUGIN "Build the TeamSpeak plugin" ${_knox_plugin_supported})
 option(KNOXSPEAK_BUILD_TESTS "Build unit tests" ON)
+if(KNOXSPEAK_BUILD_PLUGIN AND NOT _knox_plugin_supported)
+    message(FATAL_ERROR "knoxspeak-ts does not support ${CMAKE_SYSTEM_NAME}. ")
+endif()
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -65,7 +77,7 @@ add_library(knoxspeak_warnings INTERFACE)
 target_compile_options(knoxspeak_warnings INTERFACE
     $<$<CXX_COMPILER_ID:MSVC>:/W4 /permissive- /utf-8 /Zc:__cplusplus /Zc:preprocessor>
     $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall -Wextra -Wpedantic>)
-target_compile_definitions(knoxspeak_warnings INTERFACE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_compile_definitions(knoxspeak_warnings INTERFACE "$<$<PLATFORM_ID:Windows>:NOMINMAX;WIN32_LEAN_AND_MEAN>")
 
 add_library(knoxspeak_core STATIC
     src/core/protocol.cpp
@@ -77,39 +89,51 @@ add_library(knoxspeak_core STATIC
     src/core/dsp.hpp)
 target_include_directories(knoxspeak_core PUBLIC src)
 target_link_libraries(knoxspeak_core PRIVATE knoxspeak_warnings)
+set_target_properties(knoxspeak_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-add_library(knoxspeak_ts SHARED
-    src/plugin/exports.cpp
-    src/plugin/plugin.cpp
-    src/plugin/plugin.hpp
-    src/plugin/ipc_server.cpp
-    src/plugin/ipc_server.hpp
-    src/plugin/ui_dispatcher.cpp
-    src/plugin/ui_dispatcher.hpp
-    src/plugin/client_registry.hpp
-    src/plugin/voice_snapshot.hpp)
-target_link_libraries(knoxspeak_ts PRIVATE knoxspeak_core ts3sdk knoxspeak_warnings ws2_32)
-target_compile_definitions(knoxspeak_ts PRIVATE
-    KNOXSPEAK_VERSION="${KNOXSPEAK_VERSION_FULL}"
-    KNOXSPEAK_AUTHOR="${KNOXSPEAK_AUTHOR}"
-    KNOXSPEAK_DESCRIPTION="${PROJECT_DESCRIPTION}")
-set_target_properties(knoxspeak_ts PROPERTIES
-    OUTPUT_NAME "knoxspeak_ts_win64"
-    PREFIX "")
-target_compile_options(knoxspeak_ts PRIVATE $<$<AND:$<CXX_COMPILER_ID:MSVC>,$<CONFIG:Release>>:/Z7>)
-target_link_options(knoxspeak_ts PRIVATE
-    $<$<AND:$<CXX_COMPILER_ID:MSVC>,$<CONFIG:Release>>:/DEBUG /OPT:REF /OPT:ICF>)
+set(KNOXSPEAK_PLATFORM_SOURCES "")
+if(WIN32)
+    list(APPEND KNOXSPEAK_PLATFORM_SOURCES src/plugin/ui_dispatcher_win32.cpp)
+endif()
 
-set(KNOXSPEAK_PKG_DIR "${CMAKE_BINARY_DIR}/package")
-set(KNOXSPEAK_PKG_FILE "${CMAKE_BINARY_DIR}/knoxspeak.ts3_plugin")
-configure_file(package/package.ini.in "${KNOXSPEAK_PKG_DIR}/package.ini" @ONLY)
-add_custom_target(package_ts3
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${KNOXSPEAK_PKG_DIR}/plugins"
-    COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:knoxspeak_ts>" "${KNOXSPEAK_PKG_DIR}/plugins/"
-    COMMAND ${CMAKE_COMMAND} -E chdir "${KNOXSPEAK_PKG_DIR}"
-            ${CMAKE_COMMAND} -E tar cf "${KNOXSPEAK_PKG_FILE}" --format=zip package.ini plugins
-    DEPENDS knoxspeak_ts
-    COMMENT "Packaging knoxspeak.ts3_plugin")
+if(KNOXSPEAK_BUILD_PLUGIN)
+    add_library(knoxspeak_ts SHARED
+        src/plugin/exports.cpp
+        src/plugin/plugin.cpp
+        src/plugin/plugin.hpp
+        src/plugin/ipc_server.cpp
+        src/plugin/ipc_server.hpp
+        src/plugin/ui_dispatcher.hpp
+        ${KNOXSPEAK_PLATFORM_SOURCES}
+        src/plugin/client_registry.hpp
+        src/plugin/voice_snapshot.hpp)
+    target_link_libraries(knoxspeak_ts PRIVATE knoxspeak_core ts3sdk knoxspeak_warnings
+        $<$<PLATFORM_ID:Windows>:ws2_32>)
+    target_compile_definitions(knoxspeak_ts PRIVATE
+        KNOXSPEAK_VERSION="${KNOXSPEAK_VERSION_FULL}"
+        KNOXSPEAK_AUTHOR="${KNOXSPEAK_AUTHOR}"
+        KNOXSPEAK_DESCRIPTION="${PROJECT_DESCRIPTION}")
+    set_target_properties(knoxspeak_ts PROPERTIES
+        OUTPUT_NAME "knoxspeak_ts_${KNOXSPEAK_TS_PLATFORM}"
+        PREFIX ""
+        # export only ts3plugin_* entry points
+        CXX_VISIBILITY_PRESET hidden
+        VISIBILITY_INLINES_HIDDEN ON)
+    target_compile_options(knoxspeak_ts PRIVATE $<$<AND:$<CXX_COMPILER_ID:MSVC>,$<CONFIG:Release>>:/Z7>)
+    target_link_options(knoxspeak_ts PRIVATE
+        $<$<AND:$<CXX_COMPILER_ID:MSVC>,$<CONFIG:Release>>:/DEBUG /OPT:REF /OPT:ICF>)
+
+    set(KNOXSPEAK_PKG_DIR "${CMAKE_BINARY_DIR}/package")
+    set(KNOXSPEAK_PKG_FILE "${CMAKE_BINARY_DIR}/knoxspeak.ts3_plugin")
+    configure_file(package/package.ini.in "${KNOXSPEAK_PKG_DIR}/package.ini" @ONLY NEWLINE_STYLE LF)
+    add_custom_target(package_ts3
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${KNOXSPEAK_PKG_DIR}/plugins"
+        COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:knoxspeak_ts>" "${KNOXSPEAK_PKG_DIR}/plugins/"
+        COMMAND ${CMAKE_COMMAND} -E chdir "${KNOXSPEAK_PKG_DIR}"
+                ${CMAKE_COMMAND} -E tar cf "${KNOXSPEAK_PKG_FILE}" --format=zip package.ini plugins
+        DEPENDS knoxspeak_ts
+        COMMENT "Packaging knoxspeak.ts3_plugin")
+endif()
 
 if(KNOXSPEAK_BUILD_TESTS)
     enable_testing()
@@ -124,9 +148,10 @@ if(KNOXSPEAK_BUILD_TESTS)
         tests/test_protocol.cpp
         tests/test_mesh.cpp
         tests/test_info_text.cpp
-        tests/test_dsp.cpp
-        tests/test_ui_dispatcher.cpp
-        src/plugin/ui_dispatcher.cpp)
+        tests/test_dsp.cpp)
+    if(WIN32)
+        target_sources(knoxspeak_tests PRIVATE tests/test_ui_dispatcher.cpp ${KNOXSPEAK_PLATFORM_SOURCES})
+    endif()
     target_link_libraries(knoxspeak_tests PRIVATE knoxspeak_core knoxspeak_warnings Catch2::Catch2WithMain)
 
     include(Catch)
