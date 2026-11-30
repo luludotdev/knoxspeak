@@ -2,5 +2,5 @@ Name = knoxspeak
 Type = Plugin
 Author = @KNOXSPEAK_AUTHOR@
 Version = @KNOXSPEAK_VERSION_FULL@
-Platforms = win64
+Platforms = @KNOXSPEAK_TS_PLATFORM@
 Description = "@PROJECT_DESCRIPTION@"

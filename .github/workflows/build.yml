@@ -11,8 +11,15 @@ permissions:
 
 jobs:
   knoxspeak-ts:
-    name: knoxspeak-ts
-    runs-on: windows-latest
+    name: knoxspeak-ts (${{ matrix.platform }})
+    strategy:
+      matrix:
+        include:
+          - platform: win64
+            os: windows-latest
+            preset: windows
+            symbols: Release/knoxspeak_ts_win64.pdb
+    runs-on: ${{ matrix.os }}
     env:
       SCCACHE_GHA_ENABLED: "true"
     defaults:
@@ -23,33 +30,65 @@ jobs:
       - name: Short hash
         shell: bash
         run: echo "SHORT_SHA=${GITHUB_SHA::12}" >> "$GITHUB_ENV"
-      - name: MSVC developer environment
+      - name: Windows deps
+        if: runner.os == 'Windows'
         shell: pwsh
-        run: |
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * `
-            -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (-not $vs) { throw "No Visual Studio with MSVC x64 tools found" }
-          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
-            if ($_ -match '^([^=]+)=(.*)$') { "$($Matches[1])=$($Matches[2])" | Out-File $env:GITHUB_ENV -Append -Encoding utf8 }
-          }
+        run: ./msvc-env.ps1
       - uses: mozilla-actions/sccache-action@v0.0.11
       - name: Configure
-        run: cmake --preset msvc -DKNOXSPEAK_GIT_HASH=${{ github.sha }} -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+        run: cmake --preset ${{ matrix.preset }} -DKNOXSPEAK_GIT_HASH=${{ github.sha }} -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
       - name: Build
         run: |
-          cmake --build --preset msvc-release
+          cmake --build --preset ${{ matrix.preset }}-release
           sccache --show-stats
       - name: Test
-        run: ctest --preset msvc-release
+        run: ctest --preset ${{ matrix.preset }}-release
       - name: Package
-        run: cmake --build --preset msvc-release --target package_ts3
+        run: cmake --build --preset ${{ matrix.preset }}-release --target package_ts3
+      - name: Stage
+        shell: bash
+        run: |
+          mkdir stage
+          cp -R "build/${{ matrix.preset }}/package/." stage/
+          if [ -n "${{ matrix.symbols }}" ]; then
+            mkdir stage/symbols
+            cp "build/${{ matrix.preset }}/${{ matrix.symbols }}" stage/symbols/
+          fi
+          find stage -type f | sort
+      - uses: actions/upload-artifact@v7
+        with:
+          name: knoxspeak-ts-${{ matrix.platform }}-${{ env.SHORT_SHA }}
+          path: knoxspeak-ts/stage/
+          if-no-files-found: error
+          retention-days: 1
+
+  knoxspeak-ts-package:
+    name: knoxspeak-ts (package)
+    needs: knoxspeak-ts
+    runs-on: ubuntu-latest
+    steps:
+      - name: Short hash
+        run: echo "SHORT_SHA=${GITHUB_SHA::12}" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: knoxspeak-ts-*-${{ env.SHORT_SHA }}
+          path: ts
+          merge-multiple: true
+      - name: Merge platforms
+        run: |
+          # merge all platforms and write them to package.ini
+          cd ts
+          platforms=$(ls plugins | sed 's/^knoxspeak_ts_//; s/\.[^.]*$//' | sort | paste -sd, - | sed 's/,/, /g')
+          sed -i "s/^Platforms = .*/Platforms = $platforms/" package.ini
+          cat package.ini
+          mkdir ../out
+          zip -r ../out/knoxspeak.ts3_plugin package.ini plugins
+          if [ -d symbols ]; then mv symbols ../out/; fi
+          unzip -l ../out/knoxspeak.ts3_plugin
       - uses: actions/upload-artifact@v7
         with:
           name: knoxspeak-ts-${{ env.SHORT_SHA }}
-          path: |
-            knoxspeak-ts/build/msvc/knoxspeak.ts3_plugin
-            knoxspeak-ts/build/msvc/Release/knoxspeak_ts_win64.dll
-            knoxspeak-ts/build/msvc/Release/knoxspeak_ts_win64.pdb
+          path: out/
           if-no-files-found: error
 
   knoxspeak-java:
@@ -92,7 +131,7 @@ jobs:
 
   package:
     name: package
-    needs: [knoxspeak-ts, knoxspeak-java]
+    needs: [knoxspeak-ts-package, knoxspeak-java]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -140,7 +179,8 @@ jobs:
         run: |
           mkdir release
           (cd dist && zip -r "../release/knoxspeak-${GITHUB_REF_NAME}.zip" knoxspeak)
-          cp ts/knoxspeak.ts3_plugin ts/Release/knoxspeak_ts_win64.pdb release/
+          cp ts/knoxspeak.ts3_plugin release/
+          if [ -d ts/symbols ]; then cp ts/symbols/* release/; fi
           cp dist/knoxspeak/42/media/java/client/knoxspeak-java.jar dist/knoxspeak/42/media/java/client/knoxspeak-java.jar.zbs release/
 
           # SHA-256 of every asset, in the log and the run summary, to compare with the release page.
