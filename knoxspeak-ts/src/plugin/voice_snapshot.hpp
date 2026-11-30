@@ -34,20 +34,42 @@ struct VoiceSnapshot {
 inline constexpr auto kSnapshotTtl = std::chrono::seconds(2);
 
 // audio thread must never free a snapshot (frees a whole map)
+// macos c stdlib has no std::atomic<std::shared_ptr> so use a spinlock
 class SnapshotSlot {
   public:
     void publish(std::shared_ptr<const VoiceSnapshot> s) {
-        auto old = slot_.exchange(std::move(s), std::memory_order_acq_rel);
+        {
+            SpinLock lock(busy_);
+            slot_.swap(s);
+        }
         std::scoped_lock lock(retiredMutex_);
-        if (old) {
-            retired_.push_back(std::move(old));
+        if (s) {
+            retired_.push_back(std::move(s));
         }
         std::erase_if(retired_, [](const auto& p) { return p.use_count() == 1; });
     }
-    [[nodiscard]] std::shared_ptr<const VoiceSnapshot> load() const { return slot_.load(std::memory_order_acquire); }
+    [[nodiscard]] std::shared_ptr<const VoiceSnapshot> load() const {
+        SpinLock lock(busy_);
+        return slot_;
+    }
 
   private:
-    std::atomic<std::shared_ptr<const VoiceSnapshot>> slot_;
+    class SpinLock {
+      public:
+        explicit SpinLock(std::atomic_flag& f) : f_(f) {
+            while (f_.test_and_set(std::memory_order_acquire)) {
+            }
+        }
+        ~SpinLock() { f_.clear(std::memory_order_release); }
+        SpinLock(const SpinLock&) = delete;
+        SpinLock& operator=(const SpinLock&) = delete;
+
+      private:
+        std::atomic_flag& f_;
+    };
+
+    mutable std::atomic_flag busy_; // clear by default since C++20
+    std::shared_ptr<const VoiceSnapshot> slot_;
     std::mutex retiredMutex_; // publishers only; never taken by the audio thread
     std::vector<std::shared_ptr<const VoiceSnapshot>> retired_;
 };
