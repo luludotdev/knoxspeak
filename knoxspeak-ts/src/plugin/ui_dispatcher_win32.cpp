@@ -1,5 +1,6 @@
 #include "plugin/ui_dispatcher.hpp"
 
+#include <utility>
 #include <windows.h>
 
 namespace knoxspeak {
