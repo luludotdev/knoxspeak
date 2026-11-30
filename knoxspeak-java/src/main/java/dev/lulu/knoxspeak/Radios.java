@@ -66,7 +66,7 @@ final class Radios {
         if (myId < 0) return "";
 
         String walkies = collectReceivers(self, myId);
-        String pickup = ownPickup(prox);
+        String pickup = ownPickup(self, prox);
         return pickup.isEmpty() ? walkies : walkies + "|" + pickup;
     }
 
@@ -131,7 +131,7 @@ final class Radios {
 
     //region mic pickup
     // calculate and record our own radio pickup
-    private String ownPickup(Proximity prox) {
+    private String ownPickup(IsoPlayer self, Proximity prox) {
         Map<Integer, Pickup> best = ownBest;
         best.clear();
         for (Receiver rx : receivers) {
@@ -140,8 +140,10 @@ final class Radios {
 
             Pickup p;
             if (rx.kind() == Kind.LOUDSPEAKER) {
-                VoiceMath.Params v = prox.from(rx.x(), rx.y(), rx.z(), rx.square(), rx.device(), PICKUP);
-                p = v == null ? new Pickup(0f, 1f) : new Pickup(v.gain(), v.muffle());
+                // placed radios can only hear players on the same floor
+                boolean sameFloor = self != null && (int) Math.floor(rx.z()) == (int) Math.floor(self.getZ());
+                VoiceMath.Params v = sameFloor ? prox.from(rx.x(), rx.y(), rx.z(), rx.square(), rx.device(), PICKUP) : null;
+                p = v == null ? Pickup.NONE : new Pickup(v.gain(), v.muffle());
             } else {
                 p = Pickup.FULL;
             }
@@ -172,6 +174,7 @@ final class Radios {
     record Pickup(float gain, float muffle) {
         // walkie in hand or sitting in a car with a ham
         static final Pickup FULL = new Pickup(1f, 0f);
+        static final Pickup NONE = new Pickup(0f, 1f);
     }
 
     private Pickup pickupFor(String speaker, int freq) {
