@@ -65,7 +65,7 @@ include(FetchContent)
 
 # TeamSpeak 3 client plugin SDK
 FetchContent_Declare(ts3sdk
-    GIT_REPOSITORY https://github.com/TeamSpeak-Systems/ts3client-pluginsdk.git
+    GIT_REPOSITORY https://github.com/teamspeak/ts3client-pluginsdk.git
     GIT_TAG        b2f4b8e574d13c584ba8cae0c5ab6e1a0c3048e6 # tag 26
     EXCLUDE_FROM_ALL)
 FetchContent_MakeAvailable(ts3sdk)
