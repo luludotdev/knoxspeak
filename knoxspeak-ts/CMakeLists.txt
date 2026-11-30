@@ -103,6 +103,7 @@ if(KNOXSPEAK_BUILD_PLUGIN)
         src/plugin/plugin.hpp
         src/plugin/ipc_server.cpp
         src/plugin/ipc_server.hpp
+        src/plugin/net.hpp
         src/plugin/ui_dispatcher.hpp
         ${KNOXSPEAK_PLATFORM_SOURCES}
         src/plugin/client_registry.hpp

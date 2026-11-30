@@ -5,7 +5,11 @@
 #include <plugin_definitions.h>
 #include <string>
 
+#ifdef _WIN32
 #define KNOXSPEAK_EXPORT extern "C" __declspec(dllexport)
+#else
+#define KNOXSPEAK_EXPORT extern "C" __attribute__((visibility("default")))
+#endif
 
 namespace {
 constexpr int kPluginApiVersion = 26;
