@@ -39,9 +39,38 @@ template <typename T> std::optional<T> parseNumber(std::string_view s) {
     return value;
 }
 
+// std::from_chars missing in stdlib until macos 26
+std::optional<float> parseDecimal(std::string_view s) {
+    bool negative = !s.empty() && s.front() == '-';
+    if (negative) {
+        s.remove_prefix(1);
+    }
+    double value = 0.0, scale = 1.0;
+    bool anyDigit = false, inFraction = false;
+    for (char c : s) {
+        if (c == '.' && !inFraction) {
+            inFraction = true;
+        } else if (c >= '0' && c <= '9') {
+            anyDigit = true;
+            if (inFraction) {
+                scale /= 10.0;
+                value += (c - '0') * scale;
+            } else {
+                value = value * 10.0 + (c - '0');
+            }
+        } else {
+            return std::nullopt;
+        }
+    }
+    if (!anyDigit) {
+        return std::nullopt;
+    }
+    return static_cast<float>(negative ? -value : value);
+}
+
 std::optional<float> parseClamped(std::string_view s, float lo, float hi) {
-    auto v = parseNumber<float>(s);
-    if (!v || *v != *v) { // reject NaN
+    auto v = parseDecimal(s);
+    if (!v) {
         return std::nullopt;
     }
     return std::clamp(*v, lo, hi);

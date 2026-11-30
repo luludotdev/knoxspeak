@@ -32,6 +32,21 @@
         "lhs": "${hostSystemName}",
         "rhs": "Windows"
       }
+    },
+    {
+      "name": "macos",
+      "inherits": "base",
+      "displayName": "macOS x86_64 (Apple clang, Ninja Multi-Config)",
+      "description": "x86_64 only. TeamSpeak 3 on mac runs under Rosetta on Apple silicon.",
+      "cacheVariables": {
+        "CMAKE_OSX_ARCHITECTURES": "x86_64",
+        "CMAKE_OSX_DEPLOYMENT_TARGET": "13.3"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      }
     }
   ],
   "buildPresets": [
@@ -49,6 +64,16 @@
       "name": "windows-relwithdebinfo",
       "configurePreset": "windows",
       "configuration": "RelWithDebInfo"
+    },
+    {
+      "name": "macos-debug",
+      "configurePreset": "macos",
+      "configuration": "Debug"
+    },
+    {
+      "name": "macos-release",
+      "configurePreset": "macos",
+      "configuration": "Release"
     }
   ],
   "testPresets": [
@@ -69,6 +94,18 @@
       "name": "windows-release",
       "inherits": "test-base",
       "configurePreset": "windows",
+      "configuration": "Release"
+    },
+    {
+      "name": "macos-debug",
+      "inherits": "test-base",
+      "configurePreset": "macos",
+      "configuration": "Debug"
+    },
+    {
+      "name": "macos-release",
+      "inherits": "test-base",
+      "configurePreset": "macos",
       "configuration": "Release"
     }
   ]

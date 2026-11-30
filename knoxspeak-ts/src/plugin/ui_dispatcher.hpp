@@ -3,6 +3,7 @@
 #include <atomic>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
 
 namespace knoxspeak {
@@ -17,15 +18,22 @@ class UiDispatcher {
     // thread-safe
     void post(std::function<void()> fn);
 
-    [[nodiscard]] bool ok() const { return hwnd_ != nullptr; }
+    [[nodiscard]] bool ok() const { return ok_; }
 
-    void drain();
+    struct State {
+        std::atomic<bool> closing{false};
+        std::mutex mutex;
+        std::deque<std::function<void()>> queue;
+
+        void drain(); // GUI thread only
+    };
 
   private:
-    void* hwnd_ = nullptr; // HWND
-    std::atomic<bool> closing_{false};
-    std::mutex mutex_;
-    std::deque<std::function<void()>> queue_;
+    void wake(); // platform: schedule state_->drain() on the GUI thread
+
+    std::shared_ptr<State> state_ = std::make_shared<State>();
+    bool ok_ = false;
+    void* native_ = nullptr; // platform handle
 };
 
 } // namespace knoxspeak

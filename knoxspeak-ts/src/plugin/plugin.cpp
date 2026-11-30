@@ -26,7 +26,7 @@ template <class... Ts> struct overloaded : Ts... {
 Plugin::Plugin(const TS3Functions& ts3) : ts3_(ts3) {
     ui_ = std::make_unique<UiDispatcher>(); // we're inside ts3plugin_init: the GUI thread
     if (!ui_->ok()) {
-        log("could not create the UI dispatcher window; status panel and mesh messages are disabled", LogLevel_ERROR);
+        log("could not set up the UI dispatcher; status panel and mesh messages are disabled", LogLevel_ERROR);
     }
     ipc_ = std::make_unique<IpcServer>(
         proto::kDefaultPort, IpcServer::Callbacks{

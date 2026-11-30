@@ -19,6 +19,10 @@ jobs:
             os: windows-latest
             preset: windows
             symbols: Release/knoxspeak_ts_win64.pdb
+          - platform: mac
+            os: macos-26
+            preset: macos
+            symbols: Release/knoxspeak_ts_mac.dylib.dSYM
     runs-on: ${{ matrix.os }}
     env:
       SCCACHE_GHA_ENABLED: "true"
@@ -34,6 +38,13 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./msvc-env.ps1
+      - name: macOS deps
+        if: runner.os == 'macOS'
+        run: |
+          brew install ninja
+          cmake --version
+          ninja --version
+          clang++ --version
       - uses: mozilla-actions/sccache-action@v0.0.11
       - name: Configure
         run: cmake --preset ${{ matrix.preset }} -DKNOXSPEAK_GIT_HASH=${{ github.sha }} -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
@@ -52,7 +63,13 @@ jobs:
           cp -R "build/${{ matrix.preset }}/package/." stage/
           if [ -n "${{ matrix.symbols }}" ]; then
             mkdir stage/symbols
-            cp "build/${{ matrix.preset }}/${{ matrix.symbols }}" stage/symbols/
+            sym="build/${{ matrix.preset }}/${{ matrix.symbols }}"
+            if [ -d "$sym" ]; then
+              # zip if symbols is a directory
+              (cd "$(dirname "$sym")" && cmake -E tar cf "$OLDPWD/stage/symbols/$(basename "$sym").zip" --format=zip "$(basename "$sym")")
+            else
+              cp "$sym" stage/symbols/
+            fi
           fi
           find stage -type f | sort
       - uses: actions/upload-artifact@v7

@@ -1,6 +1,5 @@
 #include "plugin/ui_dispatcher.hpp"
 
-#include <utility>
 #include <windows.h>
 
 namespace knoxspeak {
@@ -18,8 +17,8 @@ HINSTANCE thisModule() {
 
 LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == kDrainMessage) {
-        if (auto* self = reinterpret_cast<UiDispatcher*>(::GetWindowLongPtrW(hwnd, GWLP_USERDATA))) {
-            self->drain();
+        if (auto* state = reinterpret_cast<UiDispatcher::State*>(::GetWindowLongPtrW(hwnd, GWLP_USERDATA))) {
+            state->drain();
         }
         return 0;
     }
@@ -39,55 +38,26 @@ UiDispatcher::UiDispatcher() {
 
     HWND hwnd = ::CreateWindowExW(0, kClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, inst, nullptr);
     if (hwnd) {
-        ::SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
-        hwnd_ = hwnd;
+        ::SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(state_.get()));
+        native_ = hwnd;
+        ok_ = true;
     }
 }
 
 UiDispatcher::~UiDispatcher() {
-    closing_ = true;
-    if (hwnd_) {
-        ::SetWindowLongPtrW(static_cast<HWND>(hwnd_), GWLP_USERDATA, 0);
-        ::DestroyWindow(static_cast<HWND>(hwnd_));
-        hwnd_ = nullptr;
+    state_->closing = true;
+    if (native_) {
+        ::SetWindowLongPtrW(static_cast<HWND>(native_), GWLP_USERDATA, 0);
+        ::DestroyWindow(static_cast<HWND>(native_));
+        native_ = nullptr;
     }
     ::UnregisterClassW(kClassName, thisModule());
-    std::scoped_lock lock(mutex_);
-    queue_.clear();
+    std::scoped_lock lock(state_->mutex);
+    state_->queue.clear();
 }
 
-void UiDispatcher::post(std::function<void()> fn) {
-    if (closing_ || !hwnd_) {
-        return;
-    }
-    bool wasEmpty = false;
-    {
-        std::scoped_lock lock(mutex_);
-        wasEmpty = queue_.empty();
-        queue_.push_back(std::move(fn));
-    }
-    if (wasEmpty) {
-        // coalesced: one wake up per batch
-        ::PostMessageW(static_cast<HWND>(hwnd_), kDrainMessage, 0, 0);
-    }
-}
-
-void UiDispatcher::drain() {
-    std::deque<std::function<void()>> batch;
-    {
-        std::scoped_lock lock(mutex_);
-        batch.swap(queue_);
-    }
-    for (auto& fn : batch) {
-        if (closing_) {
-            return;
-        }
-        try {
-            fn();
-        } catch (...) {
-            // never let exceptions hit the main event loop
-        }
-    }
+void UiDispatcher::wake() {
+    ::PostMessageW(static_cast<HWND>(native_), kDrainMessage, 0, 0);
 }
 
 } // namespace knoxspeak
