@@ -36,7 +36,7 @@ class IpcServer {
     Callbacks cb_;
     std::jthread thread_;
     std::mutex sendMutex_;
-    std::uintptr_t client_; // SOCKET, guarded by sendMutex_ for writes
+    std::uintptr_t client_; // net::Socket, guarded by sendMutex_ for writes
 };
 
 } // namespace knoxspeak

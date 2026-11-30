@@ -1,25 +1,24 @@
 #include "core/protocol.hpp"
 
 #include "plugin/ipc_server.hpp"
+#include "plugin/net.hpp"
 
 #include <array>
 #include <format>
 #include <utility>
-#include <winsock2.h>
-#include <ws2tcpip.h>
 
 namespace knoxspeak {
 namespace {
 
-constexpr auto kInvalid = static_cast<std::uintptr_t>(INVALID_SOCKET);
+constexpr auto kInvalid = static_cast<std::uintptr_t>(net::kInvalid);
 
-SOCKET sock(std::uintptr_t s) {
-    return static_cast<SOCKET>(s);
+net::Socket sock(std::uintptr_t s) {
+    return static_cast<net::Socket>(s);
 }
 
 void closeSocket(std::uintptr_t& s) {
     if (s != kInvalid) {
-        ::closesocket(sock(s));
+        net::close(sock(s));
         s = kInvalid;
     }
 }
@@ -52,7 +51,10 @@ void IpcServer::send(std::string_view line) {
         return;
     }
     while (!line.empty()) {
-        const int n = ::send(sock(client_), line.data(), static_cast<int>(line.size()), 0);
+        const int n = net::send(sock(client_), line.data(), line.size());
+        if (n < 0 && net::interrupted()) {
+            continue;
+        }
         if (n <= 0) {
             // read loop will catch this
             return;
@@ -64,33 +66,30 @@ void IpcServer::send(std::string_view line) {
 void IpcServer::run(std::stop_token stop) {
     const auto& log = cb_.onLog;
 
-    WSADATA wsa{};
-    if (::WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
-        log("WSAStartup failed");
+    if (!net::startup()) {
+        log("socket startup failed");
         return;
     }
 
-    std::uintptr_t listener = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    auto listener = static_cast<std::uintptr_t>(::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
     if (listener == kInvalid) {
-        log(std::format("socket() failed: {}", ::WSAGetLastError()));
-        ::WSACleanup();
+        log(std::format("socket() failed: {}", net::lastError()));
+        net::cleanup();
         return;
     }
 
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
-    addr.sin_port = ::htons(port_);
-    addr.sin_addr.s_addr = ::htonl(INADDR_LOOPBACK); // loopback only, never exposed to the network
+    addr.sin_port = htons(port_);
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK); // loopback only, never exposed to the network
 
-    BOOL exclusive = TRUE;
-    ::setsockopt(sock(listener), SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&exclusive),
-                 sizeof(exclusive));
+    net::prepareListener(sock(listener));
 
-    if (::bind(sock(listener), reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == SOCKET_ERROR ||
-        ::listen(sock(listener), 1) == SOCKET_ERROR) {
-        log(std::format("bind/listen on 127.0.0.1:{} failed: {}", port_, ::WSAGetLastError()));
+    if (::bind(sock(listener), reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0 ||
+        ::listen(sock(listener), 1) != 0) {
+        log(std::format("bind/listen on 127.0.0.1:{} failed: {}", port_, net::lastError()));
         closeSocket(listener);
-        ::WSACleanup();
+        net::cleanup();
         return;
     }
     log(std::format("listening on 127.0.0.1:{}", port_));
@@ -125,9 +124,13 @@ void IpcServer::run(std::stop_token stop) {
         }
 
         timeval tv{0, 200'000}; // wake regularly to observe stop requests
-        const int ready = ::select(0, &readSet, nullptr, nullptr, &tv);
-        if (ready == SOCKET_ERROR) {
-            log(std::format("select failed: {}", ::WSAGetLastError()));
+        const net::Socket highest = client != kInvalid && sock(client) > sock(listener) ? sock(client) : sock(listener);
+        const int ready = ::select(net::selectWidth(highest), &readSet, nullptr, nullptr, &tv);
+        if (ready < 0) {
+            if (net::interrupted()) {
+                continue;
+            }
+            log(std::format("select failed: {}", net::lastError()));
             break;
         }
         if (ready == 0) {
@@ -135,12 +138,10 @@ void IpcServer::run(std::stop_token stop) {
         }
 
         if (FD_ISSET(sock(listener), &readSet)) {
-            std::uintptr_t incoming = ::accept(sock(listener), nullptr, nullptr);
+            auto incoming = static_cast<std::uintptr_t>(::accept(sock(listener), nullptr, nullptr));
             if (incoming != kInvalid) {
                 dropClient(); // newest connection wins
-                BOOL noDelay = TRUE;
-                ::setsockopt(sock(incoming), IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&noDelay),
-                             sizeof(noDelay));
+                net::prepareClient(sock(incoming));
                 {
                     std::scoped_lock lock(sendMutex_);
                     client_ = incoming;
@@ -151,7 +152,10 @@ void IpcServer::run(std::stop_token stop) {
         }
 
         if (client != kInvalid && FD_ISSET(sock(client), &readSet)) {
-            const int n = ::recv(sock(client), buf.data(), static_cast<int>(buf.size()), 0);
+            const int n = net::recv(sock(client), buf.data(), buf.size());
+            if (n < 0 && net::interrupted()) {
+                continue;
+            }
             if (n <= 0) {
                 dropClient();
                 continue;
@@ -165,7 +169,7 @@ void IpcServer::run(std::stop_token stop) {
 
     dropClient();
     closeSocket(listener);
-    ::WSACleanup();
+    net::cleanup();
 }
 
 } // namespace knoxspeak
