@@ -13,6 +13,7 @@ if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
     set(_knox_plugin_supported ON)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 8)
     set(KNOXSPEAK_TS_PLATFORM "linux_amd64")
+    set(_knox_plugin_supported ON)
 elseif(APPLE)
     set(KNOXSPEAK_TS_PLATFORM "mac")
     set(_knox_plugin_supported ON)
@@ -91,12 +92,17 @@ add_library(knoxspeak_core STATIC
 target_include_directories(knoxspeak_core PUBLIC src)
 target_link_libraries(knoxspeak_core PRIVATE knoxspeak_warnings)
 set_target_properties(knoxspeak_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_compile_options(knoxspeak_core PRIVATE $<$<PLATFORM_ID:Linux>:-ffunction-sections -fdata-sections>)
 
 set(KNOXSPEAK_PLATFORM_SOURCES "")
 if(WIN32)
     list(APPEND KNOXSPEAK_PLATFORM_SOURCES src/plugin/ui_dispatcher.cpp src/plugin/ui_dispatcher_win32.cpp)
 elseif(APPLE)
-    list(APPEND KNOXSPEAK_PLATFORM_SOURCES src/plugin/ui_dispatcher.cpp src/plugin/ui_dispatcher_mac.cpp)
+    list(APPEND KNOXSPEAK_PLATFORM_SOURCES src/plugin/ui_dispatcher.cpp src/plugin/ui_dispatcher_mac.cpp
+        src/plugin/pin_image.hpp src/plugin/pin_image_posix.cpp)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    list(APPEND KNOXSPEAK_PLATFORM_SOURCES src/plugin/ui_dispatcher.cpp src/plugin/ui_dispatcher_linux.cpp
+        src/plugin/pin_image.hpp src/plugin/pin_image_posix.cpp)
 endif()
 
 if(KNOXSPEAK_BUILD_PLUGIN)
@@ -127,10 +133,26 @@ if(KNOXSPEAK_BUILD_PLUGIN)
         VISIBILITY_INLINES_HIDDEN ON)
     target_compile_options(knoxspeak_ts PRIVATE
         $<$<AND:$<CXX_COMPILER_ID:MSVC>,$<CONFIG:Release>>:/Z7>
-        $<$<AND:$<PLATFORM_ID:Darwin>,$<CONFIG:Release>>:-g>)
+        $<$<AND:$<PLATFORM_ID:Darwin,Linux>,$<CONFIG:Release>>:-g>)
     if(APPLE)
         add_custom_command(TARGET knoxspeak_ts POST_BUILD
             COMMAND xcrun dsymutil "$<TARGET_FILE:knoxspeak_ts>" -o "$<TARGET_FILE:knoxspeak_ts>.dSYM"
+            VERBATIM)
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        find_package(PkgConfig REQUIRED)
+        pkg_check_modules(GLIB REQUIRED IMPORTED_TARGET glib-2.0)
+        target_link_libraries(knoxspeak_ts PRIVATE PkgConfig::GLIB)
+        set(_knox_exports_map "${CMAKE_CURRENT_SOURCE_DIR}/src/plugin/exports_linux.map")
+        target_compile_options(knoxspeak_ts PRIVATE -ffunction-sections -fdata-sections)
+        target_link_options(knoxspeak_ts PRIVATE
+            -static-libstdc++ -static-libgcc "-Wl,--version-script=${_knox_exports_map}"
+            -Wl,--no-undefined -Wl,--as-needed -Wl,--gc-sections)
+        set_property(TARGET knoxspeak_ts APPEND PROPERTY LINK_DEPENDS "${_knox_exports_map}")
+        add_custom_command(TARGET knoxspeak_ts POST_BUILD
+            COMMAND "${CMAKE_OBJCOPY}" --only-keep-debug --compress-debug-sections=zlib
+                    "$<TARGET_FILE:knoxspeak_ts>" "$<TARGET_FILE:knoxspeak_ts>.debug"
+            COMMAND "${CMAKE_OBJCOPY}" --strip-debug --strip-unneeded
+                    "--add-gnu-debuglink=$<TARGET_FILE:knoxspeak_ts>.debug" "$<TARGET_FILE:knoxspeak_ts>"
             VERBATIM)
     endif()
     target_link_options(knoxspeak_ts PRIVATE

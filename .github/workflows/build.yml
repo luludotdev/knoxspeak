@@ -23,6 +23,10 @@ jobs:
             os: macos-26
             preset: macos
             symbols: Release/knoxspeak_ts_mac.dylib.dSYM
+          - platform: linux_amd64
+            os: ubuntu-24.04
+            preset: linux
+            symbols: Release/knoxspeak_ts_linux_amd64.so.debug
     runs-on: ${{ matrix.os }}
     env:
       SCCACHE_GHA_ENABLED: "true"
@@ -45,6 +49,15 @@ jobs:
           cmake --version
           ninja --version
           clang++ --version
+      - name: Linux deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build g++-14 pkg-config libglib2.0-dev
+          echo "CXX=g++-14" >> "$GITHUB_ENV"
+          cmake --version
+          ninja --version
+          g++-14 --version
       - uses: mozilla-actions/sccache-action@v0.0.11
       - name: Configure
         run: cmake --preset ${{ matrix.preset }} -DKNOXSPEAK_GIT_HASH=${{ github.sha }} -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
