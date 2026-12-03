@@ -47,6 +47,17 @@
         "lhs": "${hostSystemName}",
         "rhs": "Darwin"
       }
+    },
+    {
+      "name": "linux",
+      "inherits": "base",
+      "displayName": "Linux x86_64 (GCC, Ninja Multi-Config)",
+      "description": "Needs GCC 13+, CMake 3.28+ and glib-2.0 dev files (pkg-config).",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      }
     }
   ],
   "buildPresets": [
@@ -73,6 +84,16 @@
     {
       "name": "macos-release",
       "configurePreset": "macos",
+      "configuration": "Release"
+    },
+    {
+      "name": "linux-debug",
+      "configurePreset": "linux",
+      "configuration": "Debug"
+    },
+    {
+      "name": "linux-release",
+      "configurePreset": "linux",
       "configuration": "Release"
     }
   ],
@@ -106,6 +127,18 @@
       "name": "macos-release",
       "inherits": "test-base",
       "configurePreset": "macos",
+      "configuration": "Release"
+    },
+    {
+      "name": "linux-debug",
+      "inherits": "test-base",
+      "configurePreset": "linux",
+      "configuration": "Debug"
+    },
+    {
+      "name": "linux-release",
+      "inherits": "test-base",
+      "configurePreset": "linux",
       "configuration": "Release"
     }
   ]

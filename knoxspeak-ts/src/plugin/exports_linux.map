@@ -1,0 +1,4 @@
+{
+    global: ts3plugin_*;
+    local: *;
+};

@@ -1,22 +1,11 @@
+#include "plugin/pin_image.hpp"
 #include "plugin/ui_dispatcher.hpp"
 
 #include <dispatch/dispatch.h>
-#include <dlfcn.h>
 #include <pthread.h>
 
 namespace knoxspeak {
 namespace {
-
-void pinImage() {
-    static const bool pinned = [] {
-        Dl_info info{};
-        if (::dladdr(reinterpret_cast<const void*>(&pinImage), &info) == 0 || !info.dli_fname) {
-            return false;
-        }
-        return ::dlopen(info.dli_fname, RTLD_LAZY | RTLD_NOLOAD | RTLD_NODELETE) != nullptr;
-    }();
-    (void)pinned;
-}
 
 void drainOnMain(void* ctx) {
     const std::unique_ptr<std::shared_ptr<UiDispatcher::State>> state(static_cast<std::shared_ptr<UiDispatcher::State>*>(ctx));
