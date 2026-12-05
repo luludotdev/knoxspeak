@@ -60,6 +60,15 @@ final class Radios {
         putOrRemove(peerCarry, key, walkies.isEmpty() ? null : walkies);
     }
 
+    static void forget(short onlineId) {
+        if (onlineId < 0 || onlineId >= VoiceManagerData.data.size()) return;
+        VoiceManagerData d = VoiceManagerData.data.get(onlineId);
+        if (d == null) return;
+        synchronized (d.radioData) {
+            d.radioData.clear();
+        }
+    }
+
     //region receivers
     String refreshReceivers(IsoPlayer self, short myId, Proximity prox) {
         receivers.clear();

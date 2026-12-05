@@ -188,6 +188,15 @@ public final class VoiceTick {
         }
     }
 
+    private void forgetDisconnected() {
+        Short id;
+        while ((id = PlayerLeftPatch.poll()) != null) {
+            String name = namesById.remove(id);
+            Radios.forget(id);
+            if (name != null) Log.info("forgot disconnected player " + name);
+        }
+    }
+
     private void endSession() {
         inSession = false;
         listener = null;
@@ -200,6 +209,7 @@ public final class VoiceTick {
         if (bridge.consumeWatchdogLeave()) endSession();
 
         drainInbox();
+        forgetDisconnected();
 
         if (!GameClient.client) {
             if (inSession) {
@@ -212,6 +222,7 @@ public final class VoiceTick {
             return;
         }
 
+        PlayerLeftSelfTest.run();
         VanillaVoice.suppress();
         IsoPlayer me = IsoPlayer.getInstance();
         boolean haveMe = me != null && me.getUsername() != null;
