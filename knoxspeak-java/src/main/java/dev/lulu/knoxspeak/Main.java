@@ -1,5 +1,7 @@
 package dev.lulu.knoxspeak;
 
+import zombie.network.GameServer;
+
 public final class Main {
     static final String MOD_VERSION = versionFromManifest();
 
@@ -14,6 +16,9 @@ public final class Main {
     public static void main(String[] args) {
         if (started) return;
         started = true;
+
+        // prevent loading when hosting server from main menu
+        if (GameServer.server) return;
 
         bridge.start();
         ModPresence.start(bridge);
