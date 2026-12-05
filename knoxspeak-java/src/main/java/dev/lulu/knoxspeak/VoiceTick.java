@@ -188,16 +188,23 @@ public final class VoiceTick {
         }
     }
 
+    private void endSession() {
+        inSession = false;
+        listener = null;
+        sentLines.remove("silence");
+        sentLines.remove("carry");
+    }
+
     public void tick() {
+        bridge.recordTick();
+        if (bridge.consumeWatchdogLeave()) endSession();
+
         drainInbox();
 
         if (!GameClient.client) {
             if (inSession) {
                 // no longer in a server
-                inSession = false;
-                listener = null;
-                sentLines.remove("silence");
-                sentLines.remove("carry");
+                endSession();
                 bridge.leaveGame();
             }
 

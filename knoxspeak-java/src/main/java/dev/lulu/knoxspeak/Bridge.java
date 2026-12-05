@@ -11,11 +11,14 @@ import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public final class Bridge {
     private static final long RECONNECT_DELAY_MS = 2000;
     private static final int CONNECT_TIMEOUT_MS = 500;
+    private static final long TICK_STALL_MS = 3000;
+    private static final long WATCHDOG_INTERVAL_MS = 500;
 
     private final int port;
     private final String modVersion;
@@ -27,8 +30,13 @@ public final class Bridge {
     private volatile String username;
     private volatile boolean running;
     private Thread thread;
+    private Thread watchdog;
     private final AtomicInteger generation = new AtomicInteger();
     private volatile boolean serverLacksMod;
+
+    private final Object sessionLock = new Object();
+    private volatile long lastTickMs;
+    private final AtomicBoolean watchdogLeft = new AtomicBoolean();
 
     public Bridge(int port, String modVersion) {
         this.port = port;
@@ -43,6 +51,10 @@ public final class Bridge {
         thread = new Thread(this::run, "knoxspeak-bridge");
         thread.setDaemon(true);
         thread.start();
+
+        watchdog = new Thread(this::watch, "knoxspeak-watchdog");
+        watchdog.setDaemon(true);
+        watchdog.start();
     }
 
     public synchronized void stop() {
@@ -50,6 +62,25 @@ public final class Bridge {
         send(Protocol.bye());
         closeQuietly();
         if (thread != null) thread.interrupt();
+        if (watchdog != null) watchdog.interrupt();
+    }
+
+    private void watch() {
+        while (running) {
+            try {
+                Thread.sleep(WATCHDOG_INTERVAL_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            synchronized (sessionLock) {
+                if (username != null && System.currentTimeMillis() - lastTickMs > TICK_STALL_MS) {
+                    Log.info("game ticks stopped, leaving session");
+                    watchdogLeft.set(true);
+                    leaveGame();
+                }
+            }
+        }
     }
 
     private void run() {
@@ -136,14 +167,24 @@ public final class Bridge {
     public int generation() {
         return generation.get();
     }
+
+    public void recordTick() {
+        lastTickMs = System.currentTimeMillis();
+    }
+
+    public boolean consumeWatchdogLeave() {
+        return watchdogLeft.getAndSet(false);
+    }
     //endregion
 
     //region message senders
     public void setUsername(String name) {
-        if (!Objects.equals(name, username)) {
-            username = name;
-            if (name != null) {
-                send(Protocol.hello(modVersion, name));
+        synchronized (sessionLock) {
+            if (!Objects.equals(name, username)) {
+                username = name;
+                if (name != null) {
+                    send(Protocol.hello(modVersion, name));
+                }
             }
         }
     }
@@ -156,8 +197,10 @@ public final class Bridge {
     }
 
     public void leaveGame() {
-        username = null;
-        send(Protocol.bye());
+        synchronized (sessionLock) {
+            username = null;
+            send(Protocol.bye());
+        }
     }
     //endregion
 }
