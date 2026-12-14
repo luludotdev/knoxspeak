@@ -178,7 +178,7 @@ public final class VoiceTick {
         }
 
         if (!GameClient.client) return;
-        ArrayList<IsoPlayer> players = GameClient.instance.getPlayers();
+        List<IsoPlayer> players = GameClient.instance.getPlayers();
         for (IsoPlayer p : players) {
             // linear search isnt ideal but w/e its probably fine
             if (p != null && key.equals(NameKeys.of(p.getUsername()))) {
@@ -320,7 +320,7 @@ public final class VoiceTick {
 
         // direct voice from loaded players
         VoiceMath.Settings direct = hearing.limit(settings);
-        ArrayList<IsoPlayer> players = GameClient.instance.getPlayers();
+        List<IsoPlayer> players = GameClient.instance.getPlayers();
         for (IsoPlayer p : players) {
             if (p == null || p == me.self() || p.isLocalPlayer() || p.getUsername() == null) {
                 continue;
