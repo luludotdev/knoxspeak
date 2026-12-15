@@ -93,6 +93,41 @@ tasks.named('jar') {
     }
 }
 
+def previewPng = layout.projectDirectory.file('../workshop/preview.png')
+def modImagesDir = layout.buildDirectory.dir('generated/modImages')
+def modImages = tasks.register('modImages') {
+    def sizes = [poster: 256, icon: 64]
+    inputs.file(previewPng).withPathSensitivity(PathSensitivity.NONE)
+    inputs.property('sizes', sizes)
+    outputs.dir(modImagesDir)
+    doLast {
+        def src = javax.imageio.ImageIO.read(previewPng.asFile)
+        def outDir = modImagesDir.get().asFile
+        outDir.mkdirs()
+        sizes.each { name, size ->
+            def img = src
+            while (img.width >= size * 2 && img.height >= size * 2) {
+                img = scaleImage(img, img.width.intdiv(2), img.height.intdiv(2), java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+            }
+            img = scaleImage(img, size, size, java.awt.RenderingHints.VALUE_INTERPOLATION_BICUBIC)
+            javax.imageio.ImageIO.write(img, 'png', new File(outDir, "${name}.png"))
+        }
+    }
+}
+
+static java.awt.image.BufferedImage scaleImage(java.awt.image.BufferedImage src, int w, int h, Object interpolation) {
+    def out = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+    def g = out.createGraphics()
+    try {
+        g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, interpolation)
+        g.setRenderingHint(java.awt.RenderingHints.KEY_RENDERING, java.awt.RenderingHints.VALUE_RENDER_QUALITY)
+        g.drawImage(src, 0, 0, w, h, null)
+    } finally {
+        g.dispose()
+    }
+    out
+}
+
 def modVersion = project.version.toString()
 def stageMod = tasks.register('stageMod', Sync) {
     into stagedModDir
@@ -104,6 +139,9 @@ def stageMod = tasks.register('stageMod', Sync) {
     }
     from(tasks.named('jar')) {
         into '42/media/java/client'
+    }
+    from(modImages) {
+        into 'common'
     }
     if (signingConfigured) {
         from(files(tasks.named('jar').flatMap { it.archiveFile }.map { "${it.asFile}.zbs" })

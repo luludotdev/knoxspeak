@@ -3,6 +3,8 @@ id=knoxspeak
 author=lulu.dev
 description=make the zomboid voip not suck with the power of TeamSpeak. Requires ZombieBuddy and the companion TeamSpeak 3 plugin.
 modversion=@VERSION@
+poster=poster.png
+icon=icon.png
 
 require=\ZombieBuddy
 
