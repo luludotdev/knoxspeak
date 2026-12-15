@@ -16,7 +16,7 @@ final class NameKeys {
         String key = cache.get(name);
         if (key == null) {
             if (cache.size() >= MAX) cache.clear();
-            key = Protocol.normalizeName(name);
+            key = ProtocolGen.normalizeName(name);
             cache.put(name, key);
         }
 

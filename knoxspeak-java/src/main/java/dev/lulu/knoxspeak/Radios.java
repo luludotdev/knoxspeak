@@ -11,7 +11,6 @@ import zombie.vehicles.VehiclePart;
 
 import java.util.*;
 import java.util.function.BiConsumer;
-import java.util.function.Consumer;
 
 final class Radios {
     static final float LOUDSPEAKER_RANGE = 12f;   // tiles a placed/vehicle radio carries at full volume
@@ -23,13 +22,16 @@ final class Radios {
     private static final VoiceMath.Settings PICKUP = VoiceMath.Settings.DEFAULT.withRange(PICKUP_RANGE);
 
     // maps for radio pickup, synced via the teamspeak plugin
-    final Map<String, List<Carried>> peerCarry = new HashMap<>();
+    final Map<String, List<ProtocolGen.Walkie>> peerCarry = new HashMap<>();
     private final Map<String, Map<Integer, Pickup>> peerPickup = new HashMap<>();
 
     private final List<Receiver> receivers = new ArrayList<>();
-    private final TreeSet<String> carry = new TreeSet<>();
+    private final TreeSet<ProtocolGen.Walkie> carry = new TreeSet<>(Comparator.comparingInt(ProtocolGen.Walkie::freq)
+        .thenComparing(ProtocolGen.Walkie::headphones)
+        .thenComparing(ProtocolGen.Walkie::volume));
     private final Map<Integer, Pickup> ownBest = new TreeMap<>();
-    private final StringBuilder scratch = new StringBuilder(64);
+    private List<ProtocolGen.Walkie> ownWalkies = List.of();
+    private List<ProtocolGen.MicPickup> ownPickups = List.of();
     private final List<VoiceManagerData> all = new ArrayList<>();
     private final List<Tx> tx = new ArrayList<>();
 
@@ -47,14 +49,11 @@ final class Radios {
         VoiceMath.Params from(float x, float y, float z, IsoGridSquare sq, Object key, VoiceMath.Settings s);
     }
 
-    void setPeerCarry(String username, String payload) {
+    void setPeerCarry(String username, List<ProtocolGen.Walkie> walkies, List<ProtocolGen.MicPickup> pickups) {
         String key = NameKeys.of(username);
-        int bar = payload.indexOf('|');
-        List<Carried> walkies = new ArrayList<>();
-        eachTriple(bar < 0 ? payload : payload.substring(0, bar), f -> walkies.add(new Carried(Integer.parseInt(f[0]), "1".equals(f[1]), Float.parseFloat(f[2]))));
         Map<Integer, Pickup> pickup = new HashMap<>();
-        if (bar >= 0) {
-            eachTriple(payload.substring(bar + 1), f -> pickup.put(Integer.parseInt(f[0]), new Pickup(VoiceMath.clamp01(Float.parseFloat(f[1])), VoiceMath.clamp01(Float.parseFloat(f[2])))));
+        for (ProtocolGen.MicPickup p : pickups) {
+            pickup.put(p.freq(), new Pickup(p.gain(), p.muffle()));
         }
         putOrRemove(peerPickup, key, pickup.isEmpty() ? null : pickup);
         putOrRemove(peerCarry, key, walkies.isEmpty() ? null : walkies);
@@ -70,16 +69,27 @@ final class Radios {
     }
 
     //region receivers
-    String refreshReceivers(IsoPlayer self, short myId, Proximity prox) {
-        receivers.clear();
-        if (myId < 0) return "";
-
-        String walkies = collectReceivers(self, myId);
-        String pickup = ownPickup(self, prox);
-        return pickup.isEmpty() ? walkies : walkies + "|" + pickup;
+    List<ProtocolGen.Walkie> ownWalkies() {
+        return ownWalkies;
     }
 
-    private String collectReceivers(IsoPlayer self, short myId) {
+    List<ProtocolGen.MicPickup> ownPickups() {
+        return ownPickups;
+    }
+
+    void refreshReceivers(IsoPlayer self, short myId, Proximity prox) {
+        receivers.clear();
+        if (myId < 0) {
+            ownWalkies = List.of();
+            ownPickups = List.of();
+            return;
+        }
+
+        ownWalkies = collectReceivers(self, myId);
+        ownPickups = ownPickup(self, prox);
+    }
+
+    private List<ProtocolGen.Walkie> collectReceivers(IsoPlayer self, short myId) {
         carry.clear();
         VoiceManagerData mine = VoiceManagerData.get(myId);
         synchronized (mine.radioData) {
@@ -93,14 +103,12 @@ final class Radios {
 
                 receivers.add(rx);
                 if (rx.kind() == Kind.CARRIED && dd.getIsTurnedOn() && !dd.isPlayingMedia()) {
-                    StringBuilder sb = scratch;
-                    sb.setLength(0);
-                    sb.append(dd.getChannel()).append(':').append(dd.getHeadphoneType() >= 0 ? 1 : 0).append(':');
-                    carry.add(Protocol.appendFixed(sb, dd.getDeviceVolume(), 2).toString());
+                    float volume = Math.round(dd.getDeviceVolume() * 100f) / 100f;
+                    carry.add(new ProtocolGen.Walkie(dd.getChannel(), dd.getHeadphoneType() >= 0, volume));
                 }
             }
         }
-        return carry.isEmpty() ? "" : String.join(";", carry);
+        return carry.isEmpty() ? List.of() : List.copyOf(carry);
     }
 
     private static Receiver classify(VoiceManagerData.RadioData r, DeviceData dd, IsoPlayer self) {
@@ -140,7 +148,7 @@ final class Radios {
 
     //region mic pickup
     // calculate and record our own radio pickup
-    private String ownPickup(IsoPlayer self, Proximity prox) {
+    private List<ProtocolGen.MicPickup> ownPickup(IsoPlayer self, Proximity prox) {
         Map<Integer, Pickup> best = ownBest;
         best.clear();
         for (Receiver rx : receivers) {
@@ -161,23 +169,18 @@ final class Radios {
                 best.put(freq, p);
             }
         }
-        if (best.isEmpty()) return "";
+        if (best.isEmpty()) return List.of();
 
-        StringBuilder sb = scratch;
-        sb.setLength(0);
+        List<ProtocolGen.MicPickup> out = new ArrayList<>();
         for (Map.Entry<Integer, Pickup> e : best.entrySet()) {
             float g = VoiceMath.round1(e.getValue().gain());
             float m = VoiceMath.round1(e.getValue().muffle());
             if (g >= 1f && m <= 0f) {
                 continue; // perfect: the default
             }
-            if (!sb.isEmpty()) {
-                sb.append(';');
-            }
-            Protocol.appendFixed(sb.append(e.getKey()).append(':'), g, 1).append(':');
-            Protocol.appendFixed(sb, m, 1);
+            out.add(new ProtocolGen.MicPickup(e.getKey(), g, m));
         }
-        return sb.isEmpty() ? "" : sb.toString();
+        return out.isEmpty() ? List.of() : List.copyOf(out);
     }
 
     record Pickup(float gain, float muffle) {
@@ -195,9 +198,6 @@ final class Radios {
 
     //region transmission
     private record Tx(int freq, float range, float x, float y) {
-    }
-
-    record Carried(int freq, boolean headphones, float volume) {
     }
 
     record Receiver(VoiceManagerData.RadioData data, DeviceData device, Kind kind, float x, float y, float z,
@@ -268,13 +268,12 @@ final class Radios {
                     }
                 }
 
-                // Other people's walkies, heard from next to them (never with headphones in).
                 for (IsoPlayer o : nearby) {
-                    List<Carried> theirs = peerCarry.get(NameKeys.of(o.getUsername()));
+                    List<ProtocolGen.Walkie> theirs = peerCarry.get(NameKeys.of(o.getUsername()));
                     if (theirs == null || name.equals(o.getUsername())) continue;
                     if (dist(o.getX(), o.getY(), listenerX, listenerY) > OTHERS_WALKIE_RANGE) continue;
 
-                    for (Carried w : theirs) {
+                    for (ProtocolGen.Walkie w : theirs) {
                         // ignore if radio is on the wrong frequency, muted, or the user is wearing headphones
                         if (w.headphones() || w.volume() <= 0 || w.freq() != t.freq()) {
                             continue;
@@ -295,20 +294,6 @@ final class Radios {
     //endregion
 
     //region utils
-    // parse an `a;b;c` triple
-    private static void eachTriple(String list, Consumer<String[]> parse) {
-        for (String item : list.split(";")) {
-            String[] f = item.split(":");
-            if (f.length == 3) {
-                try {
-                    parse.accept(f);
-                } catch (NumberFormatException ignored) {
-                    // skip malformed entries
-                }
-            }
-        }
-    }
-
     private static <K, V> void putOrRemove(Map<K, V> map, K key, V value) {
         if (value == null) {
             map.remove(key);

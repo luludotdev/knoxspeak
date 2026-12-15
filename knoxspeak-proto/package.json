@@ -1,0 +1,42 @@
+{
+  "name": "@knoxspeak/proto",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#/schema": "./schema.ts",
+    "#/*": "./src/*"
+  },
+  "scripts": {
+    "lint": "oxlint",
+    "format": "oxfmt",
+    "script": "node --import @oxc-node/core/register --enable-source-maps ./src/main.ts",
+    "gen:cpp": "pnpm run script --lang cpp --role plugin --out ../knoxspeak-ts/src/core --out-tests ../knoxspeak-ts/tests",
+    "gen:java": "pnpm run script --lang java --role game --out ../knoxspeak-java/src/main/java/dev/lulu/knoxspeak --out-tests ../knoxspeak-java/src/test/java/dev/lulu/knoxspeak",
+    "gen": "pnpm run gen:java && pnpm run gen:cpp"
+  },
+  "dependencies": {
+    "mri": "^1.2.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@luludev/configs": "^0.2.6",
+    "@oxc-node/core": "^1.0.4",
+    "@types/node": "^26.6.12",
+    "oxfmt": "^0.82.0",
+    "oxlint": "^1.97.0",
+    "tsrs": "7.1.0-rc.4",
+    "typescript": "^7.0.2"
+  },
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "version": "12.29.0",
+      "onFail": "download"
+    },
+    "runtime": {
+      "name": "node",
+      "version": "26.15.0",
+      "onFail": "download"
+    }
+  }
+}

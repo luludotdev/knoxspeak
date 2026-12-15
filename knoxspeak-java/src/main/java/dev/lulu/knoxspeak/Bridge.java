@@ -22,7 +22,7 @@ public final class Bridge {
 
     private final int port;
     private final String modVersion;
-    private final Queue<Protocol.PluginMessage> inbox = new ConcurrentLinkedQueue<>();
+    private final Queue<ProtocolGen.PluginMessage> inbox = new ConcurrentLinkedQueue<>();
     private final Object writeLock = new Object();
 
     private volatile Socket socket;
@@ -33,6 +33,8 @@ public final class Bridge {
     private Thread watchdog;
     private final AtomicInteger generation = new AtomicInteger();
     private volatile boolean serverLacksMod;
+    private volatile boolean ready;
+    private volatile String handshakeError;
 
     private final Object sessionLock = new Object();
     private volatile long lastTickMs;
@@ -59,7 +61,7 @@ public final class Bridge {
 
     public synchronized void stop() {
         running = false;
-        send(Protocol.bye());
+        send(ProtocolGen.part());
         closeQuietly();
         if (thread != null) thread.interrupt();
         if (watchdog != null) watchdog.interrupt();
@@ -90,23 +92,32 @@ public final class Bridge {
                 s.connect(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), CONNECT_TIMEOUT_MS);
                 socket = s;
                 out = s.getOutputStream();
-                generation.incrementAndGet();
                 Log.info("connected to TS plugin on port " + port);
-
-                final String name = username;
-                if (name != null) send(Protocol.hello(modVersion, name));
-                else if (serverLacksMod) send(Protocol.noMod(true));
+                sendRaw(ProtocolGen.hello(modVersion));
 
                 BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
                 String line;
                 while (running && (line = in.readLine()) != null) {
-                    final Protocol.PluginMessage msg = Protocol.parse(line);
-                    if (msg != null) inbox.add(msg);
+                    final ProtocolGen.PluginMessage msg;
+                    switch (ProtocolGen.parse(line)) {
+                        case ProtocolGen.ParseError err -> {
+                            if (ready && !err.ignored()) Log.warn("dropped an invalid line from the TS plugin: " + err.reason());
+                            continue;
+                        }
+                        case ProtocolGen.PluginMessage m -> msg = m;
+                    }
+
+                    if (msg instanceof ProtocolGen.Hello h) {
+                        onPluginHello(h);
+                    }
+                    if (ready) inbox.add(msg);
                 }
             } catch (IOException e) {
                 // plugin not running yet / TS closed: retry quietly
             } finally {
                 boolean wasConnected = out != null;
+                ready = false;
+                handshakeError = null;
                 out = null;
                 socket = null;
                 if (wasConnected) {
@@ -125,6 +136,31 @@ public final class Bridge {
         }
     }
 
+    private void onPluginHello(ProtocolGen.Hello h) {
+        if (h.protocolVersion() != ProtocolGen.VERSION) {
+            handshakeError = mismatchText(h.protocolVersion(), h.pluginVersion());
+            Log.warn(handshakeError);
+            return;
+        }
+
+        synchronized (sessionLock) {
+            if (ready) return;
+            handshakeError = null;
+            ready = true;
+            generation.incrementAndGet();
+            final String name = username;
+            if (name != null) sendRaw(ProtocolGen.join(name));
+            else if (serverLacksMod) sendRaw(ProtocolGen.setting(ProtocolGen.SettingKey.SERVER_LACKS_MOD, true));
+        }
+    }
+
+    private static String mismatchText(int pluginVersion, String pluginSoftware) {
+        String update = pluginVersion < ProtocolGen.VERSION ? "update the knoxspeak TeamSpeak plugin" : "update the knoxspeak mod";
+        String plugin = pluginSoftware == null || pluginSoftware.isEmpty() ? "" : " " + pluginSoftware;
+        return "version mismatch: " + update + " (TeamSpeak plugin" + plugin + " speaks protocol " + pluginVersion
+            + ", this mod speaks " + ProtocolGen.VERSION + ")";
+    }
+
     private void closeQuietly() {
         Socket s = socket;
         out = null;
@@ -139,11 +175,15 @@ public final class Bridge {
     //endregion
 
     //region message i/o
-    public Protocol.PluginMessage poll() {
+    public ProtocolGen.PluginMessage poll() {
         return inbox.poll();
     }
 
     public void send(String lines) {
+        if (ready) sendRaw(lines);
+    }
+
+    private void sendRaw(String lines) {
         OutputStream o = out;
         if (o == null) {
             return;
@@ -162,6 +202,14 @@ public final class Bridge {
     //region state getters
     public boolean isConnected() {
         return out != null;
+    }
+
+    public boolean isReady() {
+        return ready;
+    }
+
+    public String handshakeError() {
+        return handshakeError;
     }
 
     public int generation() {
@@ -183,23 +231,25 @@ public final class Bridge {
             if (!Objects.equals(name, username)) {
                 username = name;
                 if (name != null) {
-                    send(Protocol.hello(modVersion, name));
+                    send(ProtocolGen.join(name));
                 }
             }
         }
     }
 
     public void setServerLacksMod(boolean lacking) {
-        if (lacking != serverLacksMod) {
-            serverLacksMod = lacking;
-            send(Protocol.noMod(lacking));
+        synchronized (sessionLock) {
+            if (lacking != serverLacksMod) {
+                serverLacksMod = lacking;
+                send(ProtocolGen.setting(ProtocolGen.SettingKey.SERVER_LACKS_MOD, lacking));
+            }
         }
     }
 
     public void leaveGame() {
         synchronized (sessionLock) {
             username = null;
-            send(Protocol.bye());
+            send(ProtocolGen.part());
         }
     }
     //endregion

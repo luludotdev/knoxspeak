@@ -8,9 +8,10 @@ namespace knoxspeak::info {
 
 struct SelfState {
     bool gameConnected = false;            // the PZ client is attached to this plugin
-    std::optional<std::string> username{}; // set once the player is in a multiplayer game (recv HELLO)
+    std::optional<std::string> username{}; // set once the player is in a multiplayer game (recv JOIN)
     bool voiceLive = false;                // frames are arriving; positional voice active
-    bool serverLacksMod = false;           // in multiplayer, server doesn't run knoxspeak (recv NOMOD)
+    bool serverLacksMod = false;           // in multiplayer, server doesn't run knoxspeak (recv SET no_mod)
+    std::optional<std::string> protocolError{};
     std::string_view version{};
 };
 

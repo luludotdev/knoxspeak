@@ -37,7 +37,7 @@ public final class VoiceTick {
 
     private long lastFrameMs;
     private int seq;
-    private boolean inSession; // HELLO has been sent for the current session
+    private boolean inSession; // JOIN has been sent for the current session
     private volatile boolean tsConnected;
     private volatile boolean micMuted;
 
@@ -99,7 +99,7 @@ public final class VoiceTick {
 
     public void setMicMuted(boolean muted) {
         micMuted = muted;
-        bridge.send(Protocol.mute(muted));
+        bridge.send(ProtocolGen.setMicMuted(muted));
     }
 
     public void setHearing(double range, double mufflePercent, double falloffStrength) {
@@ -155,15 +155,17 @@ public final class VoiceTick {
 
     //region on-tick handlers
     private void drainInbox() {
-        Protocol.PluginMessage msg;
+        ProtocolGen.PluginMessage msg;
         while ((msg = bridge.poll()) != null) {
             switch (msg) {
-                case Protocol.Talk t -> setTalking(t.username(), t.talking());
-                case Protocol.TsStatus s -> tsConnected = s.connected();
-                case Protocol.Mic m -> micMuted = m.muted();
-                case Protocol.PeerCarry c -> radios.setPeerCarry(c.username(), c.list());
-                case Protocol.Hello h -> Log.info("TS plugin " + h.pluginVersion() + " (protocol " + h.version() + ")");
-                case Protocol.Error e -> Log.warn("plugin: " + e.message());
+                case ProtocolGen.Talk t -> setTalking(t.username(), t.talking());
+                case ProtocolGen.TsStatus s -> tsConnected = s.connected();
+                case ProtocolGen.Mic m -> micMuted = m.muted();
+                case ProtocolGen.PeerCarry c -> radios.setPeerCarry(c.username(), c.walkies(), c.pickups());
+                case ProtocolGen.Hello h -> Log.info("TS plugin " + h.pluginVersion() + " (protocol " + h.protocolVersion() + ")");
+                case ProtocolGen.PluginError e -> Log.warn("plugin: " + e.message() + " (" + e.code() + ")");
+                case ProtocolGen.Pong p -> {
+                }
             }
         }
     }
@@ -227,11 +229,11 @@ public final class VoiceTick {
         IsoPlayer me = IsoPlayer.getInstance();
         boolean haveMe = me != null && me.getUsername() != null;
         if (haveMe) {
-            me.isVoiceMute = micMuted && bridge.isConnected();
+            me.isVoiceMute = micMuted && bridge.isReady();
             bridge.setUsername(me.getUsername());
             inSession = true;
         }
-        if (!inSession || !bridge.isConnected()) {
+        if (!inSession || !bridge.isReady()) {
             return;
         }
 
@@ -260,18 +262,23 @@ public final class VoiceTick {
         }
     }
 
+    private void sendSettingIfChanged(ProtocolGen.SettingKey key, boolean value) {
+        sendIfChanged(key.wire, ProtocolGen.setting(key, value));
+    }
+
     private void syncPluginState(IsoPlayer me, long now) {
         if (bridge.generation() != sentGeneration) {
             sentGeneration = bridge.generation();
             sentLines.clear();
         }
 
-        sendIfChanged("radiofilter", Protocol.config("radiofilter", radioFilter));
-        sendIfChanged("radiostatic", Protocol.config("radiostatic", radioStatic));
-        sendIfChanged("silence", Protocol.silence(me != null && selfSilenced(me)));
+        sendSettingIfChanged(ProtocolGen.SettingKey.RADIO_FILTER, radioFilter);
+        sendSettingIfChanged(ProtocolGen.SettingKey.RADIO_STATIC, radioStatic);
+        sendSettingIfChanged(ProtocolGen.SettingKey.SILENCED, me != null && selfSilenced(me));
         // report our walkie to everyone so they can hear it
         Listener l = listener;
-        sendIfChanged("carry", Protocol.carry(radios.refreshReceivers(l.self(), l.onlineId(), (x, y, z, sq, key, s) -> fromSource(l, x, y, z, sq, key, s, now, false))));
+        radios.refreshReceivers(l.self(), l.onlineId(), (x, y, z, sq, key, s) -> fromSource(l, x, y, z, sq, key, s, now, false));
+        sendIfChanged("carry", ProtocolGen.carry(radios.ownWalkies(), radios.ownPickups()));
     }
 
     // offer direct/radio voice data as candidates for transmission
@@ -348,17 +355,17 @@ public final class VoiceTick {
         // assemble entire frame data
         int frameSeq = seq++;
         frame.setLength(0);
-        Protocol.appendFrameBegin(frame, frameSeq);
+        ProtocolGen.appendFrameBegin(frame, frameSeq);
         for (Map.Entry<String, Heard> e : best.entrySet()) {
             Heard h = e.getValue();
             String name = displayNames.get(e.getKey());
             if (h.radio()) {
-                Protocol.appendRadioSpeaker(frame, name, h.gain(), h.muffle(), h.pan(), h.quality(), h.pickupMuffle());
+                ProtocolGen.appendRadioVoice(frame, name, h.gain(), h.muffle(), h.pan(), h.quality(), h.pickupMuffle());
             } else {
-                Protocol.appendSpeaker(frame, name, h.gain(), h.muffle(), h.pan());
+                ProtocolGen.appendVoice(frame, name, h.gain(), h.muffle(), h.pan());
             }
         }
-        Protocol.appendFrameEnd(frame, frameSeq);
+        ProtocolGen.appendFrameEnd(frame, frameSeq);
         bridge.send(frame.toString());
     }
     //endregion

@@ -1,0 +1,7 @@
+# generated files
+knoxspeak-java/src/main/java/dev/lulu/knoxspeak/ProtocolGen.java -diff linguist-generated
+knoxspeak-java/src/test/java/dev/lulu/knoxspeak/ProtocolGenTest.java -diff linguist-generated
+knoxspeak-java/src/stubs/**/*.java -diff linguist-generated
+knoxspeak-ts/src/core/protocol_gen.cpp -diff linguist-generated
+knoxspeak-ts/src/core/protocol_gen.hpp -diff linguist-generated
+knoxspeak-ts/tests/test_protocol_gen.cpp -diff linguist-generated

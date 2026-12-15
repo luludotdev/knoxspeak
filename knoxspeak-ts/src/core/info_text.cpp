@@ -8,6 +8,7 @@ namespace {
 constexpr std::string_view kGood = "#27ae60";
 constexpr std::string_view kWarn = "#e67e22";
 constexpr std::string_view kOff = "#95a5a6";
+constexpr std::string_view kBad = "#c0392b";
 
 std::string dot(std::string_view color) {
     return std::format("[color={}]●[/color] ", color);
@@ -29,6 +30,8 @@ std::string selfText(const SelfState& s) {
     std::string line;
     if (!s.gameConnected) {
         line = dot(kOff) + "Project Zomboid not connected";
+    } else if (s.protocolError) {
+        line = dot(kBad) + plain(*s.protocolError) + "\nVoice disabled until both use the same version";
     } else if (!s.username && s.serverLacksMod) {
         line = dot(kWarn) + "In a multiplayer game, but the server doesn't have knoxspeak enabled"
                             "\nServer admin: add knoxspeak and ZombieBuddy to Mods=";

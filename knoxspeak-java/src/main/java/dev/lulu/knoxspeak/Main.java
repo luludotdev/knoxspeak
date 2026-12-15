@@ -5,7 +5,7 @@ import zombie.network.GameServer;
 public final class Main {
     static final String MOD_VERSION = versionFromManifest();
 
-    static final Bridge bridge = new Bridge(Protocol.DEFAULT_PORT, MOD_VERSION);
+    static final Bridge bridge = new Bridge(ProtocolGen.DEFAULT_PORT, MOD_VERSION);
     static final VoiceTick voiceTick = new VoiceTick(bridge);
     private static boolean started;
 

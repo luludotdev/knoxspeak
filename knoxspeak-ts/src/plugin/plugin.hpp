@@ -1,7 +1,6 @@
 #pragma once
 
 #include "core/dsp.hpp"
-#include "core/mesh.hpp"
 #include "core/protocol.hpp"
 
 #include "plugin/client_registry.hpp"
@@ -47,15 +46,18 @@ class Plugin {
     // IPC thread
     void onGameConnected();
     void onGameLine(std::string_view line);
-    // socketClosed=false: BYE (left the multiplayer game, still at the main menu)
+    // socketClosed=false: PART (left the multiplayer game, still at the main menu)
     // true: game quit or crashed
     void onGameDisconnected(bool socketClosed);
-    void handleHello(const proto::Hello& hello);
-    void handleSetMicMuted(bool muted);              // GUI thread
-    void handleSetSilenced(bool silenced);           // GUI thread: dead/invisible -> CLIENT_INPUT_DEACTIVATED
+    void resetHandshake();                                 // new or closed game connection
+    void handleHello(const proto::Hello& hello);           // IPC thread: version check, gates every other message
+    void handleJoin(const proto::Join& join);              // GUI thread
+    void handleSetting(proto::SettingKey key, bool value); // IPC thread: SET
+    void handleSetMicMuted(bool muted);                    // GUI thread
+    void handleSetSilenced(bool silenced);                 // GUI thread: dead/invisible -> CLIENT_INPUT_DEACTIVATED
     void setSelfFlagEverywhere(std::size_t flag,
                                bool on);       // GUI thread: a self variable on every connected server
-    void handleCarry(const std::string& list); // GUI thread: our walkies -> mesh
+    void handleCarry(const proto::Carry& carry); // GUI thread: our walkies -> mesh
     void forwardPeerCarry(std::uint64_t key);  // their walkies -> our game (if we know their username)
     void sendAllPeerCarry();
     void sendMicState(); // GUI thread: MIC <0|1> to the game
@@ -66,7 +68,7 @@ class Plugin {
     void sendCommandNow(uint64 schid, const std::string& command,
                         std::optional<anyID> target);           // GUI thread only
     [[nodiscard]] std::string stateCommand();                   // ANNOUNCE <me> or IDLE
-    [[nodiscard]] std::optional<std::string> ownCarryCommand(); // CARRY <our walkies>, if we carry any
+    [[nodiscard]] std::optional<std::string> ownCarryCommand(); // mesh CARRY <walkies> <pickups>, if we have any
     void broadcastStateEverywhere();
 
 
@@ -103,11 +105,16 @@ class Plugin {
     std::optional<proto::FrameMap> lastFrame_;
     Clock::time_point lastFrameAt_{};
     std::optional<std::string> gameUsername_;
-    bool gameConnected_ = false;              // socket attached (may be at the main menu, before HELLO)
-    bool serverLacksMod_ = false;             // NOMOD 1: in a world whose server doesn't run knoxspeak
-    std::string ownCarry_;                                      // our carried walkies (CARRY from the game)
+    bool gameConnected_ = false;                                // socket attached (may be at the main menu, before HELLO)
+    bool serverLacksMod_ = false;                               // SET no_mod 1: in a world whose server doesn't run knoxspeak
+    std::optional<std::string> protocolError_;                  // protocol version mismatch
+    proto::Carry ownCarry_;                                     // our carried walkies (CARRY from the game)
     bool silencedByUs_ = false;                                 // we deactivated the mic (GUI thread only)
-    std::unordered_map<std::uint64_t, std::string> peerCarry_;  // their carried walkies (mesh CARRY)
+    std::unordered_map<std::uint64_t, proto::Carry> peerCarry_; // their carried walkies (mesh CARRY)
+
+    // ipc thread only
+    enum class Handshake { Pending, Ok, Mismatch };
+    std::atomic<Handshake> handshake_{Handshake::Pending};
 
     std::atomic<bool> radioFilter_{true};
     std::atomic<bool> radioStatic_{true};

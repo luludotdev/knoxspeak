@@ -16,6 +16,11 @@ public final class LuaApi {
         return Main.bridge.isConnected();
     }
 
+    @LuaMethod(name = "KnoxSpeak_getProtocolError", global = true)
+    public static String getProtocolError() {
+        return Main.bridge.handshakeError();
+    }
+
     @LuaMethod(name = "KnoxSpeak_isTsConnected", global = true)
     public static boolean isTsConnected() {
         return Main.voiceTick.isTsConnected();

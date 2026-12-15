@@ -13,6 +13,8 @@
 #include <vector>
 
 namespace knoxspeak {
+namespace mesh = proto::mesh;
+
 namespace {
 
 constexpr const char* kLogChannel = "knoxspeak";
@@ -31,9 +33,17 @@ Plugin::Plugin(const TS3Functions& ts3) : ts3_(ts3) {
     }
     ipc_ = std::make_unique<IpcServer>(
         proto::kDefaultPort, IpcServer::Callbacks{
-                                 .onConnected = [this] { ui_->post([this] { onGameConnected(); }); },
+                                 .onConnected =
+                                     [this] {
+                                         resetHandshake();
+                                         ui_->post([this] { onGameConnected(); });
+                                     },
                                  .onLine = [this](std::string_view l) { onGameLine(l); },
-                                 .onDisconnected = [this] { ui_->post([this] { onGameDisconnected(true); }); },
+                                 .onDisconnected =
+                                     [this] {
+                                         resetHandshake();
+                                         ui_->post([this] { onGameDisconnected(true); });
+                                     },
                                  .onLog = [this](std::string_view m) { log(m); },
                              });
     ipc_->start();
@@ -68,6 +78,11 @@ void Plugin::setPluginId(std::string id) {
 // ipc thread
 // ---------------------------------------------------------------------------
 
+void Plugin::resetHandshake() {
+    handshake_ = Handshake::Pending;
+    locked([&] { protocolError_.reset(); });
+}
+
 void Plugin::onGameConnected() {
     locked([&] { gameConnected_ = true; });
     strict_ = true; // the game is running (even at the main menu): mute everyone it hasn't placed
@@ -87,7 +102,7 @@ void Plugin::onGameDisconnected(bool socketClosed) {
         if (socketClosed) {
             gameConnected_ = false; // on BYE the game is still open, at the main menu
         }
-        ownCarry_.clear();          // peers drop our walkies when they see IDLE
+        ownCarry_ = {};             // peers drop our walkies when they see IDLE
         snapshot_.publish(nullptr); // pass-through
     }
     if (socketClosed) {
@@ -105,19 +120,37 @@ void Plugin::onGameLine(std::string_view line) {
     // ipc thread: anything that needs TS goes through ui_.
     auto msg = proto::parseGameMessage(line);
     if (!msg) {
+        if (handshake_ != Handshake::Ok) {
+            return; // nothing but HELLO counts before the handshake
+        }
+        const auto& err = msg.error();
+        if (err.ignored) {
+            log(std::format("ignored a line from the game: {}", err.reason), LogLevel_DEBUG);
+        } else {
+            log(std::format("dropped an invalid line from the game: {}", err.reason), LogLevel_WARNING);
+            ipc_->send(proto::encodeError(proto::ErrorCode::InvalidLine, std::format("dropped an invalid line: {}", err.reason)));
+        }
+        return;
+    }
+    if (const auto* hello = std::get_if<proto::Hello>(&*msg)) {
+        handleHello(*hello);
+        return;
+    }
+    if (handshake_ != Handshake::Ok) {
         return;
     }
     const bool handled =
         std::visit(overloaded{
-                       [this](const proto::Hello& h) {
-                           ui_->post([this, h] { handleHello(h); });
+                       [](const proto::Hello&) { return true; },
+                       [this](const proto::Join& j) {
+                           ui_->post([this, j] { handleJoin(j); });
                            return true;
                        },
                        [this](const proto::Ping& p) {
-                           ipc_->send(proto::encodePong(p.token));
+                           ipc_->send(proto::encodePong(p.message));
                            return true;
                        },
-                       [this](const proto::Bye&) {
+                       [this](const proto::Part&) {
                            ui_->post([this] { onGameDisconnected(false); });
                            return true;
                        },
@@ -125,34 +158,15 @@ void Plugin::onGameLine(std::string_view line) {
                            ui_->post([this, muted = m.muted] { handleSetMicMuted(muted); });
                            return true;
                        },
-                       [this](const proto::SetSilenced& s) {
-                           ui_->post([this, silenced = s.silenced] { handleSetSilenced(silenced); });
-                           return true;
-                       },
-                       [this](const proto::Config& cfg) {
-                           if (cfg.key == "radiofilter") {
-                               radioFilter_ = cfg.value;
-                           } else if (cfg.key == "radiostatic") {
-                               radioStatic_ = cfg.value;
-                           }
-                           return true;
-                       },
-                       [this](const proto::ServerLacksMod& nomod) {
-                           if (locked([&] { return std::exchange(serverLacksMod_, nomod.lacking) != nomod.lacking; })) {
-                               if (nomod.lacking) {
-                                   log("this server doesn't run knoxspeak (not in its mod list): positional voice is "
-                                       "off",
-                                       LogLevel_WARNING);
-                               }
-                               refreshSelfInfo(); // posts to the UI thread; no TS calls here
-                           }
+                       [this](const proto::Setting& s) {
+                           handleSetting(s.key, s.value);
                            return true;
                        },
                        [this](const proto::Carry& carry) {
-                           ui_->post([this, list = carry.list] { handleCarry(list); });
+                           ui_->post([this, carry] { handleCarry(carry); });
                            return true;
                        },
-                       [](const auto&) { return false; }, // FRAME / SPK / END: the assembler below
+                       [](const auto&) { return false; }, // FRAME / VOX / RVOX / ENDFRAME: the assembler below
                    },
                    *msg);
     if (handled) {
@@ -174,29 +188,57 @@ void Plugin::onGameLine(std::string_view line) {
     }
 }
 
+void Plugin::handleSetting(proto::SettingKey key, bool value) {
+    switch (key) {
+    case proto::SettingKey::Silenced:
+        ui_->post([this, value] { handleSetSilenced(value); });
+        return;
+    case proto::SettingKey::ServerLacksMod:
+        if (locked([&] { return std::exchange(serverLacksMod_, value) != value; })) {
+            if (value) {
+                log("this server doesn't run knoxspeak (not in its mod list): positional voice is off",
+                    LogLevel_WARNING);
+            }
+            refreshSelfInfo();
+        }
+        return;
+    case proto::SettingKey::RadioFilter:
+        radioFilter_ = value;
+        return;
+    case proto::SettingKey::RadioStatic:
+        radioStatic_ = value;
+        return;
+    }
+}
+
 void Plugin::handleHello(const proto::Hello& hello) {
-    if (hello.version != proto::kVersion) {
-        const auto msg = std::format("protocol mismatch: game={} plugin={}", hello.version, proto::kVersion);
-        ipc_->send(proto::encodeError(msg));
-        log(msg, LogLevel_WARNING);
-        return;
-    }
-    auto username = mesh::validUsername(hello.username);
-    if (!username) {
-        const auto msg = std::format("rejecting invalid username '{}'", hello.username);
-        ipc_->send(proto::encodeError(msg));
-        log(msg, LogLevel_WARNING);
-        return;
-    }
-    log(std::format("HELLO from mod {} as '{}'", hello.modVersion, *username));
     ipc_->send(proto::encodeHello(kPluginVersion));
-    ipc_->send(proto::encodeTsStatus(!connectedServers().empty()));
-    sendMicState();
-    sendAllPeerCarry();
+    if (hello.protocolVersion != proto::kVersion) {
+        const auto msg = proto::mismatchText(hello.protocolVersion, hello.modVersion);
+        handshake_ = Handshake::Mismatch;
+        locked([&] { protocolError_ = msg; });
+        log(msg, LogLevel_WARNING);
+        refreshSelfInfo();
+        return;
+    }
+    handshake_ = Handshake::Ok;
+    locked([&] { protocolError_.reset(); });
+    log(std::format("HELLO from mod {} (protocol {})", hello.modVersion, hello.protocolVersion));
+    ui_->post([this] {
+        ipc_->send(proto::encodeTsStatus(!connectedServers().empty()));
+        sendMicState();
+        sendAllPeerCarry();
+        refreshSelfInfo();
+    });
+}
+
+void Plugin::handleJoin(const proto::Join& join) {
+    std::optional<std::string> username = join.username;
+    log(std::format("joined as '{}'", *username));
     strict_ = true;
     {
         std::scoped_lock lock(stateMutex_);
-        serverLacksMod_ = false; // HELLO means our Lua runs, so the server has the mod
+        serverLacksMod_ = false; // JOIN means our Lua runs, so the server has the mod
         if (gameUsername_ == username) {
             return; // reconnect with the same identity: nothing to re-announce
         }
@@ -228,11 +270,11 @@ void Plugin::handleSetSilenced(bool silenced) {
     log(silenced ? "dead or invisible: microphone deactivated" : "microphone reactivated");
 }
 
-void Plugin::handleCarry(const std::string& list) {
-    if (!locked([&] { return std::exchange(ownCarry_, list) != list; })) {
+void Plugin::handleCarry(const proto::Carry& carry) {
+    if (!locked([&] { return std::exchange(ownCarry_, carry) != carry; })) {
         return;
     }
-    const auto cmd = mesh::encodeCarry(list);
+    const auto cmd = mesh::encodeCarry(carry.walkies, carry.pickups);
     for (uint64 schid : connectedServers()) {
         sendCommand(schid, cmd);
     }
@@ -243,11 +285,11 @@ void Plugin::forwardPeerCarry(std::uint64_t key) {
     if (!user) {
         return; // we'll forward once they ANNOUNCE
     }
-    const auto list = locked([&] {
+    const auto carry = locked([&] {
         auto it = peerCarry_.find(key);
-        return it == peerCarry_.end() ? std::string{} : it->second;
+        return it == peerCarry_.end() ? proto::Carry{} : it->second;
     });
-    ipc_->send(proto::encodePeerCarry(*user, list));
+    ipc_->send(proto::encodePeerCarry(*user, carry.walkies, carry.pickups));
 }
 
 void Plugin::sendAllPeerCarry() {
@@ -336,8 +378,8 @@ void Plugin::onPluginCommand(uint64 schid, std::string_view command, anyID invok
         } else {
             registry_.remove(key);
         }
-    } else if (const auto* carry = std::get_if<mesh::CarryRadios>(&*msg)) {
-        locked([&] { peerCarry_[key] = carry->list; });
+    } else if (const auto* carry = std::get_if<mesh::Carry>(&*msg)) {
+        locked([&] { peerCarry_[key] = proto::Carry{.walkies = carry->walkies, .pickups = carry->pickups}; });
         forwardPeerCarry(key);
         return; // mapping unchanged
     } else if (std::holds_alternative<mesh::Query>(*msg)) {
@@ -374,6 +416,7 @@ std::optional<std::string> Plugin::infoData(uint64 schid, uint64 id, int itemTyp
         self.username = gameUsername_;
         self.voiceLive = live;
         self.serverLacksMod = serverLacksMod_;
+        self.protocolError = protocolError_;
     }
 
     if (itemType == PLUGIN_SERVER) {
@@ -512,7 +555,7 @@ std::string Plugin::stateCommand() {
 
 std::optional<std::string> Plugin::ownCarryCommand() {
     const auto carry = locked([&] { return ownCarry_; });
-    return carry.empty() ? std::nullopt : std::optional(mesh::encodeCarry(carry));
+    return carry == proto::Carry{} ? std::nullopt : std::optional(mesh::encodeCarry(carry.walkies, carry.pickups));
 }
 
 void Plugin::broadcastStateEverywhere() {

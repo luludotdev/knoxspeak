@@ -84,8 +84,8 @@ target_compile_definitions(knoxspeak_warnings INTERFACE "$<$<PLATFORM_ID:Windows
 add_library(knoxspeak_core STATIC
     src/core/protocol.cpp
     src/core/protocol.hpp
-    src/core/mesh.cpp
-    src/core/mesh.hpp
+    src/core/protocol_gen.cpp
+    src/core/protocol_gen.hpp
     src/core/info_text.cpp
     src/core/info_text.hpp
     src/core/dsp.hpp)
@@ -174,21 +174,20 @@ if(KNOXSPEAK_BUILD_TESTS)
     enable_testing()
     FetchContent_Declare(Catch2
         GIT_REPOSITORY https://github.com/catchorg/Catch2.git
-        GIT_TAG        v3.7.1
+        GIT_TAG        v3.16.1
         GIT_SHALLOW    TRUE
         EXCLUDE_FROM_ALL)
     FetchContent_MakeAvailable(Catch2)
 
     add_executable(knoxspeak_tests
-        tests/test_protocol.cpp
-        tests/test_mesh.cpp
         tests/test_info_text.cpp
-        tests/test_dsp.cpp)
+        tests/test_dsp.cpp
+        tests/test_protocol_gen.cpp)
     if(WIN32)
         target_sources(knoxspeak_tests PRIVATE tests/test_ui_dispatcher.cpp ${KNOXSPEAK_PLATFORM_SOURCES})
     endif()
     target_link_libraries(knoxspeak_tests PRIVATE knoxspeak_core knoxspeak_warnings Catch2::Catch2WithMain)
 
     include(Catch)
-    catch_discover_tests(knoxspeak_tests)
+    catch_discover_tests(knoxspeak_tests ADD_TAGS_AS_LABELS)
 endif()

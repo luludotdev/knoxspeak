@@ -17,6 +17,10 @@ local function statusLine()
       color = RED
     }
   end
+  local protocolError = KnoxSpeak_getProtocolError and KnoxSpeak_getProtocolError()
+  if protocolError then
+    return { text = "knoxspeak: " .. protocolError, color = RED }
+  end
   if not KnoxSpeak_isTsConnected() then
     return { text = "knoxspeak: TeamSpeak is not connected to a server", color = ORANGE }
   end
